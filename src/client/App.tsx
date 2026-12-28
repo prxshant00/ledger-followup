@@ -26,6 +26,7 @@ import { APP_CONTENT, type NavTab } from './lib/content';
 import { formatMoney } from './lib/format';
 import { PilotPanel, PilotLogout } from './components/PilotAccess';
 import { WorkflowBuilderView } from './components/WorkflowBuilderView';
+import { ExternalConnectorsPanel } from './components/ExternalConnectorsPanel';
 import { DashboardView } from './components/DashboardView';
 import { LeadInboxView } from './components/LeadInboxView';
 import { QuotesView } from './components/QuotesView';
@@ -540,7 +541,12 @@ export function App() {
                         </button>
                       ))}
                     </div>
-                    {integrationsSubTab === 'builder' && <WorkflowBuilderView key={selectedBusiness.id} businessId={selectedBusiness.id} />}
+                    {integrationsSubTab === 'builder' && (
+                      <>
+                        <ExternalConnectorsPanel key={selectedBusiness.id} businessId={selectedBusiness.id} />
+                        <WorkflowBuilderView key={selectedBusiness.id} businessId={selectedBusiness.id} />
+                      </>
+                    )}
                     {integrationsSubTab === 'api' && <PilotPanel businessId={selectedBusiness.id} section="integrations" />}
                   </div>
                 )}

@@ -1,5 +1,7 @@
 import type { Express, Request, Response, NextFunction } from 'express';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { getLeads, getLead, createLead, updateLead, leadAction, leadTimeline } from './pilot-leads.js';
 import { aiConfigured, suggestEnquiry } from './pilot-ai.js';
 import {
@@ -382,6 +384,23 @@ export function installPilot(app:Express,db:AppDatabase) {
   app.post('/api/pilot/businesses/:id/visual-workflows/:workflowId/test',(req,res)=>{
     const b=Number(req.params.id); if (!validId(req.params.id) || !validId(req.params.workflowId) || !businessExists(db,b)) return fail(res,404,'Workflow not found.');
     const r=executeVisualWorkflow(db,b,Number(req.params.workflowId),req.body?.payload || {},'dry_run'); return res.status(r.status).json(r.body);
+  });
+  app.get('/api/pilot/businesses/:id/blueprints/:name',(req,res)=>{
+    const b=Number(req.params.id);
+    if (!validId(req.params.id) || !businessExists(db,b)) return fail(res,404,'Business not found.');
+    const files:Record<string,string>={
+      'n8n-missed-call':'ledger-missed-call-intake.json',
+      'n8n-quote':'ledger-quote-intake.json',
+    };
+    const filename=files[String(req.params.name)];
+    if (!filename) return fail(res,404,'Blueprint not found.');
+    const filePath=path.resolve(process.cwd(),'n8n','pilot',filename);
+    if (!fs.existsSync(filePath)) return fail(res,404,'Blueprint file missing.');
+    const origin=process.env.LEDGER_PUBLIC_URL || `${req.protocol}://${req.get('host')}`;
+    const content=fs.readFileSync(filePath,'utf8').replaceAll('https://YOUR-LEDGER-DOMAIN',origin.replace(/\/+$/,''));
+    res.setHeader('Content-Type','application/json; charset=utf-8');
+    res.setHeader('Content-Disposition',`attachment; filename="${filename}"`);
+    return res.send(content);
   });
 }
 
