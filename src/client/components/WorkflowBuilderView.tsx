@@ -12,6 +12,7 @@ import {
   Unlink,
   Zap,
 } from 'lucide-react';
+import { ClientVisualMap } from './ClientVisualMap';
 import './workflow-builder.css';
 
 type Category = 'trigger' | 'condition' | 'action';
@@ -491,6 +492,19 @@ export function WorkflowBuilderView({ businessId }: { businessId: number }) {
           <AlertTriangle size={15} aria-hidden="true" /> {error}
         </div>
       )}
+
+      <ClientVisualMap
+        businessId={businessId}
+        workflows={workflows.map((wf) => (wf.id === activeId ? { ...wf, name: draftName, enabled: draftEnabled, nodes, edges } : wf))}
+        activeWorkflowId={activeId}
+        onEditWorkflow={(id) => {
+          const found = workflows.find((w) => w.id === id);
+          if (found) {
+            selectWorkflow(found);
+            canvasRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+        }}
+      />
 
       <div className="wf-layout">
         {/* Left Sidebar: Saved Workflows & Starter Templates */}
