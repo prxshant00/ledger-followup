@@ -121,15 +121,23 @@ export function ExternalConnectorsPanel({ businessId }: { businessId: number }) 
             Each client business keeps its own API key, outgoing webhook, and workflow graphs.
           </p>
         </div>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void generateKey()}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-xs font-semibold hover:border-[var(--brand)] hover:text-[var(--brand)]"
-        >
-          <KeyRound size={13} aria-hidden="true" />
-          {hasKey ? 'Rotate client API key' : 'Generate client API key'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href={`${base}/onboarding-pack?download=1`}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-semibold hover:border-[var(--brand)] hover:text-[var(--brand)]"
+          >
+            <Download size={13} aria-hidden="true" /> Export Client Pack
+          </a>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void generateKey()}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-xs font-semibold hover:border-[var(--brand)] hover:text-[var(--brand)]"
+          >
+            <KeyRound size={13} aria-hidden="true" />
+            {hasKey ? 'Rotate client API key' : 'Generate client API key'}
+          </button>
+        </div>
       </div>
 
       {/* Visual Connector Cards */}

@@ -20,6 +20,11 @@ import {
   listAgentMessages,
   runAutomationAgent,
 } from './pilot-agent.js';
+import {
+  exportOnboardingPack,
+  listBlueprints,
+  provisionClient,
+} from './pilot-onboarding.js';
 import { leadReport, leadReportCsv } from './pilot-lead-report.js';
 import { allowedWebhookUrl } from './webhook-transport.js';
 import type { AppDatabase } from './db.js';
@@ -437,6 +442,27 @@ export function installPilot(app:Express,db:AppDatabase) {
   app.delete('/api/pilot/businesses/:id/agent',(req,res)=>{
     const b=Number(req.params.id); if (!validId(req.params.id) || !businessExists(db,b)) return fail(res,404,'Business not found.');
     clearAgentMessages(db,b); return res.json({ok:true});
+  });
+  app.get('/api/pilot/blueprints',(_req,res)=>res.json(listBlueprints()));
+  app.post('/api/pilot/provision',(req,res)=>{
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const r=provisionClient(db,req.body);
+      db.exec(r.status>=400?'ROLLBACK':'COMMIT');
+      return res.status(r.status).json(r.body);
+    } catch(e) {
+      db.exec('ROLLBACK');
+      console.error('[provision client]',e instanceof Error?e.message:'failed');
+      return fail(res,500,'Could not provision client.');
+    }
+  });
+  app.get('/api/pilot/businesses/:id/onboarding-pack',(req,res)=>{
+    const b=Number(req.params.id); if (!validId(req.params.id) || !businessExists(db,b)) return fail(res,404,'Business not found.');
+    const r=exportOnboardingPack(db,b);
+    if (r.status===200 && req.query.download==='1') {
+      res.setHeader('Content-Disposition',`attachment; filename="ledger-client-${b}-pack.json"`);
+    }
+    return res.status(r.status).json(r.body);
   });
 }
 

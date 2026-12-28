@@ -28,6 +28,7 @@ import { PilotPanel, PilotLogout } from './components/PilotAccess';
 import { WorkflowBuilderView } from './components/WorkflowBuilderView';
 import { ExternalConnectorsPanel } from './components/ExternalConnectorsPanel';
 import { AutomationAgentChat } from './components/AutomationAgentChat';
+import { ClientOnboardingModal } from './components/ClientOnboardingModal';
 import { DashboardView } from './components/DashboardView';
 import { LeadInboxView } from './components/LeadInboxView';
 import { QuotesView } from './components/QuotesView';
@@ -84,10 +85,6 @@ export function App() {
   const [toast, setToast] = useState<{ msg: string; tone: 'success' | 'error' } | null>(null);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [newBizName, setNewBizName] = useState('');
-  const [newBizServices, setNewBizServices] = useState('');
-  const [newBizEmail, setNewBizEmail] = useState('');
-  const [newBizTz, setNewBizTz] = useState('Europe/London');
   const [loadError, setLoadError] = useState('');
 
   const selectedBusiness = businesses.find((b) => b.id === selectedBusinessId) ?? null;
@@ -164,25 +161,6 @@ export function App() {
     }, 30_000);
     return () => clearInterval(id);
   }, [selectedBusinessId, refreshBusinessData]);
-
-  const handleCreateBusiness = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newBizName.trim()) return;
-    const created = await api.createBusiness({
-      name: newBizName.trim(),
-      services: newBizServices.trim(),
-      ownerEmail: newBizEmail.trim(),
-      timeZone: newBizTz,
-    });
-    setShowCreateModal(false);
-    setNewBizName('');
-    setNewBizServices('');
-    setNewBizEmail('');
-    setShowAllBusinesses(false);
-    await refreshGlobal();
-    setSelectedBusinessId(created.id);
-    notify(`Created "${created.name}".`);
-  };
 
   const currentTabLabel = showAllBusinesses
     ? 'All Businesses'
@@ -681,40 +659,20 @@ export function App() {
         </div>
       )}
 
-      {showCreateModal && (
-        <div role="dialog" aria-modal="true" aria-label="Add business" className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[1px]">
-          <form onSubmit={handleCreateBusiness} className="w-full max-w-md space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-6 shadow-xl">
-            <div>
-              <h2 className="text-lg font-semibold">Add a Business</h2>
-              <p className="mt-1 text-sm text-[var(--muted)]">Each business keeps its own quotes, rules, and integrations.</p>
-            </div>
-            <div>
-              <label htmlFor="new-biz-name" className="mb-1 block text-xs font-medium text-[var(--muted)]">Business Name *</label>
-              <input id="new-biz-name" required value={newBizName} onChange={(e) => setNewBizName(e.target.value)} className="h-10 w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
-            </div>
-            <div>
-              <label htmlFor="new-biz-services" className="mb-1 block text-xs font-medium text-[var(--muted)]">Services</label>
-              <input id="new-biz-services" value={newBizServices} onChange={(e) => setNewBizServices(e.target.value)} placeholder="Painting, waterproofing, repairs" className="h-10 w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
-            </div>
-            <div>
-              <label htmlFor="new-biz-email" className="mb-1 block text-xs font-medium text-[var(--muted)]">Owner Email</label>
-              <input id="new-biz-email" type="email" value={newBizEmail} onChange={(e) => setNewBizEmail(e.target.value)} className="h-10 w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
-            </div>
-            <div>
-              <label htmlFor="new-biz-tz" className="mb-1 block text-xs font-medium text-[var(--muted)]">Time Zone</label>
-              <select id="new-biz-tz" value={newBizTz} onChange={(e) => setNewBizTz(e.target.value)} className="w-full rounded-lg border border-[var(--field-border)] px-3 text-sm">
-                {APP_CONTENT.timeZones.map((tz) => (
-                  <option key={tz} value={tz}>{tz}</option>
-                ))}
-              </select>
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setShowCreateModal(false)} className="h-10 rounded-lg border border-[var(--border)] px-4 text-sm text-[var(--muted)]">Cancel</button>
-              <button type="submit" className="h-10 rounded-lg bg-[var(--brand)] px-5 text-sm font-medium text-white shadow-sm hover:bg-[var(--brand-hover)]">Create</button>
-            </div>
-          </form>
-        </div>
-      )}
+      <ClientOnboardingModal
+        open={showCreateModal}
+        businesses={businesses}
+        onClose={() => setShowCreateModal(false)}
+        onCreated={async (bizId, openAutomations) => {
+          setShowCreateModal(false);
+          setShowAllBusinesses(false);
+          await refreshGlobal();
+          setSelectedBusinessId(bizId);
+          setActiveTab(openAutomations ? 'integrations' : 'home');
+          if (openAutomations) setIntegrationsSubTab('agent');
+          notify('Client provisioned with workflows and API key.');
+        }}
+      />
     </div>
   );
 }
