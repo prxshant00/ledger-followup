@@ -2,6 +2,14 @@ import type { Express, Request, Response, NextFunction } from 'express';
 import crypto from 'node:crypto';
 import { getLeads, getLead, createLead, updateLead, leadAction, leadTimeline } from './pilot-leads.js';
 import { aiConfigured, suggestEnquiry } from './pilot-ai.js';
+import {
+  createVisualWorkflow,
+  deleteVisualWorkflow,
+  executeVisualWorkflow,
+  initVisualWorkflows,
+  listVisualWorkflows,
+  updateVisualWorkflow,
+} from './pilot-workflows.js';
 import { leadReport, leadReportCsv } from './pilot-lead-report.js';
 import { allowedWebhookUrl } from './webhook-transport.js';
 import type { AppDatabase } from './db.js';
@@ -66,6 +74,7 @@ function validateQuote(body:any,partial:boolean):string | null {
 }
 export function installPilot(app:Express,db:AppDatabase) {
   initPilot(db);
+  initVisualWorkflows(db);
   app.get('/api/pilot/session',(req,res)=>res.json({authenticated:signedIn(db,req),configured:Boolean(process.env.LEDGER_ADMIN_PASSWORD && process.env.LEDGER_ADMIN_PASSWORD.length>=12)}));
   app.post('/api/pilot/login',(req,res)=>{
     if (!originAllowed(req)) return fail(res,403,'Invalid origin.');
@@ -353,6 +362,26 @@ export function installPilot(app:Express,db:AppDatabase) {
   });
   app.post('/api/pilot/run',async (_req,res)=>{
     const result=await runPilotScheduler(db); await flushPilotEvents(db); return res.json(result);
+  });
+  app.get('/api/pilot/businesses/:id/visual-workflows',(req,res)=>{
+    const b=Number(req.params.id); if (!validId(req.params.id) || !businessExists(db,b)) return fail(res,404,'Business not found.');
+    return res.json(listVisualWorkflows(db,b));
+  });
+  app.post('/api/pilot/businesses/:id/visual-workflows',(req,res)=>{
+    const b=Number(req.params.id); if (!validId(req.params.id) || !businessExists(db,b)) return fail(res,404,'Business not found.');
+    const r=createVisualWorkflow(db,b,req.body); return res.status(r.status).json(r.body);
+  });
+  app.patch('/api/pilot/businesses/:id/visual-workflows/:workflowId',(req,res)=>{
+    const b=Number(req.params.id); if (!validId(req.params.id) || !validId(req.params.workflowId) || !businessExists(db,b)) return fail(res,404,'Workflow not found.');
+    const r=updateVisualWorkflow(db,b,Number(req.params.workflowId),req.body); return res.status(r.status).json(r.body);
+  });
+  app.delete('/api/pilot/businesses/:id/visual-workflows/:workflowId',(req,res)=>{
+    const b=Number(req.params.id); if (!validId(req.params.id) || !validId(req.params.workflowId) || !businessExists(db,b)) return fail(res,404,'Workflow not found.');
+    const r=deleteVisualWorkflow(db,b,Number(req.params.workflowId)); return res.status(r.status).json(r.body);
+  });
+  app.post('/api/pilot/businesses/:id/visual-workflows/:workflowId/test',(req,res)=>{
+    const b=Number(req.params.id); if (!validId(req.params.id) || !validId(req.params.workflowId) || !businessExists(db,b)) return fail(res,404,'Workflow not found.');
+    const r=executeVisualWorkflow(db,b,Number(req.params.workflowId),req.body?.payload || {},'dry_run'); return res.status(r.status).json(r.body);
   });
 }
 

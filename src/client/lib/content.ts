@@ -8,7 +8,7 @@ export const APP_CONTENT = {
     { id: 'leads', label: 'Enquiries' },
     { id: 'quotes', label: 'Quotes & Inbox' },
     { id: 'autoreply', label: 'Approvals' },
-    { id: 'integrations', label: 'Integrations' },
+    { id: 'integrations', label: 'Automations' },
     { id: 'settings', label: 'Reports & Settings' },
   ] as const,
   emptyState: {

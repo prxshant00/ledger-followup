@@ -25,6 +25,7 @@ import { api } from './lib/api';
 import { APP_CONTENT, type NavTab } from './lib/content';
 import { formatMoney } from './lib/format';
 import { PilotPanel, PilotLogout } from './components/PilotAccess';
+import { WorkflowBuilderView } from './components/WorkflowBuilderView';
 import { DashboardView } from './components/DashboardView';
 import { LeadInboxView } from './components/LeadInboxView';
 import { QuotesView } from './components/QuotesView';
@@ -66,6 +67,7 @@ export function App() {
   const [overview, setOverview] = useState<Awaited<ReturnType<typeof api.getOverview>> | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [quotesSubTab, setQuotesSubTab] = useState<'list' | 'inbox' | 'outbox'>('list');
+  const [integrationsSubTab, setIntegrationsSubTab] = useState<'builder' | 'api'>('builder');
   const [settingsSubTab, setSettingsSubTab] = useState<'report' | 'settings'>('report');
   const [inboxQuoteId, setInboxQuoteId] = useState<number | null>(null);
 
@@ -517,7 +519,31 @@ export function App() {
                 )}
 
                 {activeTab === 'autoreply' && <PilotPanel businessId={selectedBusiness.id} section="approvals" />}
-                {activeTab === 'integrations' && <PilotPanel businessId={selectedBusiness.id} section="integrations" />}
+                {activeTab === 'integrations' && (
+                  <div className="space-y-5">
+                    <div className="no-scrollbar flex w-fit max-w-full overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--card)] p-1 shadow-xs">
+                      {[
+                        { id: 'builder', label: 'Visual Workflows' },
+                        { id: 'api', label: 'API & Webhooks' },
+                      ].map((sub) => (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          onClick={() => setIntegrationsSubTab(sub.id as typeof integrationsSubTab)}
+                          className={`h-9 shrink-0 whitespace-nowrap rounded-lg px-4 text-sm font-medium ${
+                            integrationsSubTab === sub.id
+                              ? 'bg-[var(--brand)] text-white shadow-xs'
+                              : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+                          }`}
+                        >
+                          {sub.label}
+                        </button>
+                      ))}
+                    </div>
+                    {integrationsSubTab === 'builder' && <WorkflowBuilderView key={selectedBusiness.id} businessId={selectedBusiness.id} />}
+                    {integrationsSubTab === 'api' && <PilotPanel businessId={selectedBusiness.id} section="integrations" />}
+                  </div>
+                )}
 
                 {activeTab === 'settings' && (
                   <div className="space-y-5">
