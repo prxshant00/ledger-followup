@@ -138,13 +138,30 @@ export function ClientVisualMap({
                       {wf.enabled ? 'Active' : 'Draft'}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onEditWorkflow(wf.id)}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--card)] px-3 text-xs font-semibold hover:border-[var(--brand)] hover:text-[var(--brand)]"
-                  >
-                    <Pencil size={12} aria-hidden="true" /> {isActive ? 'Editing below' : 'Edit'}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void copy(`wf-${wf.id}`, JSON.stringify({ name: wf.name, enabled: wf.enabled, nodes: wf.nodes, edges: wf.edges }, null, 2))}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--card)] px-2.5 text-xs font-medium hover:border-[var(--brand)]"
+                    >
+                      <Copy size={11} aria-hidden="true" /> {copied === `wf-${wf.id}` ? 'Copied' : 'Copy JSON'}
+                    </button>
+                    <a
+                      href="https://zapier.com/app/zaps"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--brand)] px-2.5 text-xs font-semibold text-white hover:bg-[var(--brand-hover)]"
+                    >
+                      <Zap size={11} aria-hidden="true" /> Open in Zapier <ExternalLink size={10} aria-hidden="true" />
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => onEditWorkflow(wf.id)}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--card)] px-3 text-xs font-semibold hover:border-[var(--brand)] hover:text-[var(--brand)]"
+                    >
+                      <Pencil size={12} aria-hidden="true" /> {isActive ? 'Editing below' : 'Edit'}
+                    </button>
+                  </div>
                 </div>
 
                 {/* Horizontal Step Chain */}
