@@ -1,0 +1,174 @@
+{
+  "name": "Ledger 02 - Outbound Email & SMS Router",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "Receives outbound follow-up & auto-reply dispatches from Ledger.\n\n1. Activate this workflow so POST /webhook/ledger-outbound is live.\n2. Replace the Email/SMS placeholder nodes with your SMTP/Gmail/Twilio credentials when ready to send real messages.\n3. Calls Ledger back at /delivery-status to confirm delivery or trigger retries.",
+        "height": 200,
+        "width": 380
+      },
+      "id": "note-2",
+      "name": "Setup Notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        140,
+        120
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ledger-outbound",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "webhook-out",
+      "name": "Ledger Outbound Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        200,
+        400
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.body.channel || $json.channel }}",
+              "operation": "equals",
+              "value2": "email"
+            }
+          ]
+        }
+      },
+      "id": "if-channel",
+      "name": "Email or SMS?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        400
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const p = $input.first().json.body || $input.first().json;\nreturn [{ json: { businessId: p.business?.id, outboxId: p.outboxId, status: 'sent', providerMessageId: `mock-email-${Date.now()}`, recipient: p.recipient, subject: p.subject, channel: 'email' } }];"
+      },
+      "id": "send-email-mock",
+      "name": "Send Email (Swap w/ SMTP/Gmail)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        280
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const p = $input.first().json.body || $input.first().json;\nreturn [{ json: { businessId: p.business?.id, outboxId: p.outboxId, status: 'sent', providerMessageId: `mock-sms-${Date.now()}`, recipient: p.recipient, channel: 'sms' } }];"
+      },
+      "id": "send-sms-mock",
+      "name": "Send SMS (Swap w/ Twilio)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        500
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://host.docker.internal:3000/api/webhooks/n8n/{{ $json.businessId }}/delivery-status",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Ledger-Secret",
+              "value": "YOUR_SHARED_SECRET"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ outboxId: $json.outboxId, status: $json.status, providerMessageId: $json.providerMessageId }) }}",
+        "options": {}
+      },
+      "id": "callback-status",
+      "name": "Report Delivery Status to Ledger",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        980,
+        400
+      ],
+      "disabled": true
+    }
+  ],
+  "connections": {
+    "Ledger Outbound Webhook": {
+      "main": [
+        [
+          {
+            "node": "Email or SMS?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email or SMS?": {
+      "main": [
+        [
+          {
+            "node": "Send Email (Swap w/ SMTP/Gmail)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send SMS (Swap w/ Twilio)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Email (Swap w/ SMTP/Gmail)": {
+      "main": [
+        [
+          {
+            "node": "Report Delivery Status to Ledger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send SMS (Swap w/ Twilio)": {
+      "main": [
+        [
+          {
+            "node": "Report Delivery Status to Ledger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}

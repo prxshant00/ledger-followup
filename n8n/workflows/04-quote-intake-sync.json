@@ -1,0 +1,109 @@
+{
+  "name": "Ledger 04 - Quote Intake Sync",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "Syncs new or updated quotes from Google Sheets, Typeform, Tally, Webflow, or your website directly into Ledger.\n\nRe-sending the same contact + date + service updates the existing quote without duplicating or restarting follow-ups.",
+        "height": 160,
+        "width": 360
+      },
+      "id": "note-4",
+      "name": "Setup Notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        180,
+        140
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "new-quote",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "webhook-quote",
+      "name": "New Quote Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        380
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const p = $input.first().json.body || $input.first().json;\nconst today = new Date().toISOString().slice(0, 10);\nreturn [{ json: { businessId: p.businessId || 'YOUR_BUSINESS_ID', name: p.name, email: p.email || '', phone: p.phone || '', service: p.service || 'General Service', quoteDate: p.quoteDate || today, value: Number(p.value || 0), status: p.status || 'open', consent: Boolean(p.consent), preferredChannel: p.preferredChannel || 'auto', notes: p.notes || '', externalId: p.externalId || null } }];"
+      },
+      "id": "map-quote",
+      "name": "Map Quote Fields",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        380
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://host.docker.internal:3000/api/webhooks/n8n/{{ $json.businessId }}/ingest-quote",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Ledger-Secret",
+              "value": "YOUR_SHARED_SECRET"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "ingest-http",
+      "name": "Upsert Quote in Ledger",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        380
+      ],
+      "disabled": true
+    }
+  ],
+  "connections": {
+    "New Quote Webhook": {
+      "main": [
+        [
+          {
+            "node": "Map Quote Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Map Quote Fields": {
+      "main": [
+        [
+          {
+            "node": "Upsert Quote in Ledger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}

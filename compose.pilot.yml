@@ -1,0 +1,44 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env.pilot.local
+    environment:
+      NODE_ENV: production
+      LEDGER_DB_PATH: /app/data/followup.db
+    volumes:
+      - ledger-data:/app/data
+    expose:
+      - "3000"
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      LEDGER_HOST: ${LEDGER_HOST:?Set LEDGER_HOST in the compose environment}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - app
+  backup:
+    build: .
+    restart: unless-stopped
+    command: ["node","scripts/backup.mjs","--loop"]
+    environment:
+      LEDGER_DB_PATH: /app/data/followup.db
+      LEDGER_BACKUP_DIR: /backups
+    volumes:
+      - ledger-data:/app/data
+      - ledger-backups:/backups
+    depends_on:
+      - app
+volumes:
+  ledger-data:
+  ledger-backups:
+  caddy-data:
+  caddy-config:
+

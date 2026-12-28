@@ -1,0 +1,153 @@
+{
+  "name": "Ledger 01 - Scheduled Follow-Up Dispatcher",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "Triggers Ledger every 15 minutes to evaluate due follow-ups, retries, sending hours, daily caps, consent, and STOP opt-outs.\n\nSet LEDGER_URL (e.g. http://host.docker.internal:3000) and replace YOUR_SHARED_SECRET with the secret shown in Ledger -> n8n Automations.",
+        "height": 180,
+        "width": 360
+      },
+      "id": "note-1",
+      "name": "Setup Notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        180,
+        140
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "schedule-1",
+      "name": "Every 15 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        380
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:3000/api/webhooks/n8n/scheduler-tick",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Ledger-Secret",
+              "value": "YOUR_SHARED_SECRET"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"source\":\"n8n-schedule-trigger\"}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "http-tick",
+      "name": "Trigger Ledger Scheduler",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        500,
+        380
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ $json.sent + $json.failed + $json.retried }}",
+              "operation": "larger",
+              "value2": 0
+            }
+          ]
+        }
+      },
+      "id": "if-activity",
+      "name": "Any Messages Processed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        760,
+        380
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const res = $input.first().json;\nreturn [{ json: { summary: `Ledger tick at ${res.runAt}: sent=${res.sent}, retried=${res.retried}, failed=${res.failed}, blocked=${res.blocked}`, details: res.details || [] } }];"
+      },
+      "id": "code-summary",
+      "name": "Format Run Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1020,
+        300
+      ],
+      "disabled": true
+    }
+  ],
+  "connections": {
+    "Every 15 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Trigger Ledger Scheduler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Trigger Ledger Scheduler": {
+      "main": [
+        [
+          {
+            "node": "Any Messages Processed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any Messages Processed?": {
+      "main": [
+        [
+          {
+            "node": "Format Run Summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}

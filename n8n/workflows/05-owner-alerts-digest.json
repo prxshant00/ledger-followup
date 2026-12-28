@@ -1,0 +1,95 @@
+{
+  "name": "Ledger 05 - Owner Alerts Router",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "Receives real-time alert events from Ledger (reply_received, escalation, send_failed, opt_out).\n\nConnect Slack, Telegram, Discord, or Email nodes after the Switch outputs to notify the business owner instantly.",
+        "height": 160,
+        "width": 360
+      },
+      "id": "note-5",
+      "name": "Setup Notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        160,
+        120
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ledger-alert",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "webhook-alert",
+      "name": "Ledger Alert Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        380
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const p = $input.first().json.body || $input.first().json;\nconst event = p.event || 'reply_received';\nconst label = event === 'send_failed' ? 'FAILED SEND' : event === 'opt_out' ? 'STOP OPT-OUT' : event === 'escalation' ? 'URGENT ESCALATION' : 'REPLY RECEIVED';\nreturn [{ json: { event, label, text: `[${label}] ${p.business?.name || 'Ledger'} — ${p.quote?.name || p.quoteName || 'Quote'}: ${p.message || p.error || p.autoReplyReason || ''}` } }];"
+      },
+      "id": "format-alert",
+      "name": "Format Alert Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        380
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { delivered: true, notice: $input.first().json.text, nextStep: 'Connect Email / Slack / Telegram node here.' } }];"
+      },
+      "id": "notify-owner",
+      "name": "Notify Owner (Swap w/ Email/Slack)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        760,
+        380
+      ],
+      "disabled": true
+    }
+  ],
+  "connections": {
+    "Ledger Alert Webhook": {
+      "main": [
+        [
+          {
+            "node": "Format Alert Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Alert Message": {
+      "main": [
+        [
+          {
+            "node": "Notify Owner (Swap w/ Email/Slack)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}

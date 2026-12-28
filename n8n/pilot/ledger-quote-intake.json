@@ -1,0 +1,88 @@
+{
+  "name": "Ledger pilot - receive quote into Ledger",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "a1f3cf3e-9870-44cb-9c78-765c4a419001",
+      "name": "Manual test",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{json:{name:'Pilot Test',email:'pilot@example.com',service:'Boiler service',quoteDate:'2026-12-23',value:150,consent:false,externalId:'pilot-test-001',source:'n8n'}}];"
+      },
+      "id": "a1f3cf3e-9870-44cb-9c78-765c4a419002",
+      "name": "Example quote",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://YOUR-LEDGER-DOMAIN/api/v1/quotes",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ 'n8n:' + $json.externalId }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "a1f3cf3e-9870-44cb-9c78-765c4a419003",
+      "name": "Create quote in Ledger",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Manual test": {
+      "main": [
+        [
+          {
+            "node": "Example quote",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Example quote": {
+      "main": [
+        [
+          {
+            "node": "Create quote in Ledger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

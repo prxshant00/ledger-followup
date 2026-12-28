@@ -1,0 +1,167 @@
+{
+  "name": "Ledger 03 - Inbound Reply & Auto-Responder",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "Receives incoming replies from email (Gmail/IMAP) or SMS (Twilio), forwards them to Ledger /inbound-reply so Ledger evaluates STOP + Auto-Reply Rules, and sends back the generated auto-reply.\n\nReplace YOUR_BUSINESS_ID and YOUR_SHARED_SECRET with values from Ledger -> n8n Automations.",
+        "height": 180,
+        "width": 380
+      },
+      "id": "note-3",
+      "name": "Setup Notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        160,
+        120
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ledger-inbound-reply",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "webhook-in",
+      "name": "Inbound Reply Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        200,
+        380
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const p = $input.first().json.body || $input.first().json;\nreturn [{ json: { businessId: p.businessId || 'YOUR_BUSINESS_ID', quoteId: p.quoteId || null, email: p.email || p.fromEmail || null, phone: p.phone || p.fromPhone || null, channel: p.channel || 'email', message: p.message || p.text || '' } }];"
+      },
+      "id": "normalize-reply",
+      "name": "Normalize Inbound Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        380
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://host.docker.internal:3000/api/webhooks/n8n/{{ $json.businessId }}/inbound-reply",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Ledger-Secret",
+              "value": "YOUR_SHARED_SECRET"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ quoteId: $json.quoteId, email: $json.email, phone: $json.phone, channel: $json.channel, message: $json.message }) }}",
+        "options": {}
+      },
+      "id": "call-ledger-reply",
+      "name": "Process Reply & Rules in Ledger",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        380
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ Boolean($json.autoReplySent && $json.autoReplyMessage) }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "if-autoreply",
+      "name": "Auto-Reply Generated?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        960,
+        380
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const res = $input.first().json;\nreturn [{ json: { sent: true, channel: res.autoReplyMessage.channel, recipient: res.autoReplyMessage.recipient, subject: res.autoReplyMessage.subject, body: res.autoReplyMessage.body, matchedRule: res.matchedRule?.name || null } }];"
+      },
+      "id": "dispatch-autoreply",
+      "name": "Send Auto-Reply (Swap w/ SMTP/Twilio)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1220,
+        300
+      ],
+      "disabled": true
+    }
+  ],
+  "connections": {
+    "Inbound Reply Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalize Inbound Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Inbound Payload": {
+      "main": [
+        [
+          {
+            "node": "Process Reply & Rules in Ledger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Reply & Rules in Ledger": {
+      "main": [
+        [
+          {
+            "node": "Auto-Reply Generated?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auto-Reply Generated?": {
+      "main": [
+        [
+          {
+            "node": "Send Auto-Reply (Swap w/ SMTP/Twilio)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}

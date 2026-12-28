@@ -1,0 +1,88 @@
+{
+  "name": "Ledger pilot - missed call enquiry intake",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "a1f3cf3e-9870-44cb-9c78-765c4a419001",
+      "name": "Manual test",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{json:{name:'Pilot Test',phone:'07700900123',service:'Boiler repair',source:'Missed call',details:'Example missed call. Call back during business hours.',consent:false,externalId:'pilot-missed-call-001'}}];"
+      },
+      "id": "a1f3cf3e-9870-44cb-9c78-765c4a419002",
+      "name": "Example missed call",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://YOUR-LEDGER-DOMAIN/api/v1/leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ 'n8n:' + $json.externalId }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "a1f3cf3e-9870-44cb-9c78-765c4a419003",
+      "name": "Create enquiry in Ledger",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Manual test": {
+      "main": [
+        [
+          {
+            "node": "Example missed call",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Example missed call": {
+      "main": [
+        [
+          {
+            "node": "Create enquiry in Ledger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
