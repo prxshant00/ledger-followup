@@ -27,6 +27,7 @@ import { formatMoney } from './lib/format';
 import { PilotPanel, PilotLogout } from './components/PilotAccess';
 import { WorkflowBuilderView } from './components/WorkflowBuilderView';
 import { ExternalConnectorsPanel } from './components/ExternalConnectorsPanel';
+import { AutomationAgentChat } from './components/AutomationAgentChat';
 import { DashboardView } from './components/DashboardView';
 import { LeadInboxView } from './components/LeadInboxView';
 import { QuotesView } from './components/QuotesView';
@@ -68,7 +69,7 @@ export function App() {
   const [overview, setOverview] = useState<Awaited<ReturnType<typeof api.getOverview>> | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [quotesSubTab, setQuotesSubTab] = useState<'list' | 'inbox' | 'outbox'>('list');
-  const [integrationsSubTab, setIntegrationsSubTab] = useState<'builder' | 'api'>('builder');
+  const [integrationsSubTab, setIntegrationsSubTab] = useState<'agent' | 'builder' | 'api'>('agent');
   const [settingsSubTab, setSettingsSubTab] = useState<'report' | 'settings'>('report');
   const [inboxQuoteId, setInboxQuoteId] = useState<number | null>(null);
 
@@ -524,6 +525,7 @@ export function App() {
                   <div className="space-y-5">
                     <div className="no-scrollbar flex w-fit max-w-full overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--card)] p-1 shadow-xs">
                       {[
+                        { id: 'agent', label: 'Agent Chat' },
                         { id: 'builder', label: 'Visual Workflows' },
                         { id: 'api', label: 'API & Webhooks' },
                       ].map((sub) => (
@@ -541,9 +543,19 @@ export function App() {
                         </button>
                       ))}
                     </div>
+                    {integrationsSubTab === 'agent' && (
+                      <>
+                        <ExternalConnectorsPanel key={`conn-${selectedBusiness.id}`} businessId={selectedBusiness.id} />
+                        <AutomationAgentChat
+                          key={`agent-${selectedBusiness.id}`}
+                          businessId={selectedBusiness.id}
+                          onOpenBuilder={() => setIntegrationsSubTab('builder')}
+                        />
+                      </>
+                    )}
                     {integrationsSubTab === 'builder' && (
                       <>
-                        <ExternalConnectorsPanel key={selectedBusiness.id} businessId={selectedBusiness.id} />
+                        <ExternalConnectorsPanel key={`conn-b-${selectedBusiness.id}`} businessId={selectedBusiness.id} />
                         <WorkflowBuilderView key={selectedBusiness.id} businessId={selectedBusiness.id} />
                       </>
                     )}

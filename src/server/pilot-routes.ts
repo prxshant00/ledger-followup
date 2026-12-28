@@ -12,6 +12,13 @@ import {
   listVisualWorkflows,
   updateVisualWorkflow,
 } from './pilot-workflows.js';
+import {
+  clearAgentMessages,
+  getAgentContext,
+  initPilotAgent,
+  listAgentMessages,
+  runAutomationAgent,
+} from './pilot-agent.js';
 import { leadReport, leadReportCsv } from './pilot-lead-report.js';
 import { allowedWebhookUrl } from './webhook-transport.js';
 import type { AppDatabase } from './db.js';
@@ -77,6 +84,7 @@ function validateQuote(body:any,partial:boolean):string | null {
 export function installPilot(app:Express,db:AppDatabase) {
   initPilot(db);
   initVisualWorkflows(db);
+  initPilotAgent(db);
   app.get('/api/pilot/session',(req,res)=>res.json({authenticated:signedIn(db,req),configured:Boolean(process.env.LEDGER_ADMIN_PASSWORD && process.env.LEDGER_ADMIN_PASSWORD.length>=12)}));
   app.post('/api/pilot/login',(req,res)=>{
     if (!originAllowed(req)) return fail(res,403,'Invalid origin.');
@@ -401,6 +409,18 @@ export function installPilot(app:Express,db:AppDatabase) {
     res.setHeader('Content-Type','application/json; charset=utf-8');
     res.setHeader('Content-Disposition',`attachment; filename="${filename}"`);
     return res.send(content);
+  });
+  app.get('/api/pilot/businesses/:id/agent',(req,res)=>{
+    const b=Number(req.params.id); if (!validId(req.params.id) || !businessExists(db,b)) return fail(res,404,'Business not found.');
+    return res.json({context:getAgentContext(db,b),messages:listAgentMessages(db,b)});
+  });
+  app.post('/api/pilot/businesses/:id/agent/chat',(req,res)=>{
+    const b=Number(req.params.id); if (!validId(req.params.id) || !businessExists(db,b)) return fail(res,404,'Business not found.');
+    const r=runAutomationAgent(db,b,req.body?.message); return res.status(r.status).json(r.body);
+  });
+  app.delete('/api/pilot/businesses/:id/agent',(req,res)=>{
+    const b=Number(req.params.id); if (!validId(req.params.id) || !businessExists(db,b)) return fail(res,404,'Business not found.');
+    clearAgentMessages(db,b); return res.json({ok:true});
   });
 }
 
