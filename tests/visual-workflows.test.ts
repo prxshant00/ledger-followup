@@ -153,3 +153,27 @@ test('appointment and invoice reminder nodes respect consent gate', () => {
     db.close();
   }
 });
+
+test('visual workflow stores valid Zapier link and rejects invalid URLs', () => {
+  const { db, bizA } = fixture();
+  try {
+    const created = createVisualWorkflow(db, bizA, {
+      name: 'Zapier Linked Flow',
+      zapierUrl: 'https://zapier.com/editor/123456/draft',
+      nodes: [{ id: 't1', type: 'lead_created', label: 'Lead', x: 0, y: 0, config: {} }],
+      edges: [],
+    });
+    assert.equal(created.status, 201);
+    assert.equal((created.body as any).zapierUrl, 'https://zapier.com/editor/123456/draft');
+
+    const wfId = (created.body as { id: number }).id;
+    assert.equal(updateVisualWorkflow(db, bizA, wfId, { zapierUrl: 'javascript:alert(1)' }).status, 400);
+    assert.equal(updateVisualWorkflow(db, bizA, wfId, { zapierUrl: 'https://evil.example/zap' }).status, 400);
+
+    const updated = updateVisualWorkflow(db, bizA, wfId, { zapierUrl: 'https://zapier.com/app/zaps/999' });
+    assert.equal(updated.status, 200);
+    assert.equal((updated.body as any).zapierUrl, 'https://zapier.com/app/zaps/999');
+  } finally {
+    db.close();
+  }
+});

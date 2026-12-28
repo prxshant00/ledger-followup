@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, Copy, Download, ExternalLink, Pencil, Workflow, Zap } from 'lucide-react';
+import { ArrowRight, Check, Copy, Download, ExternalLink, Link2, Pencil, Workflow, Zap } from 'lucide-react';
 
 interface MiniNode {
   id: string;
@@ -18,23 +18,12 @@ interface MiniEdge {
 interface MiniWorkflow {
   id: number;
   name: string;
+  description?: string;
   enabled: boolean;
+  zapierUrl?: string;
   nodes: MiniNode[];
   edges: MiniEdge[];
   updatedAt: string;
-}
-
-interface ZapierSummary {
-  mcpConfigured: boolean;
-  mcpEnabled: boolean;
-  chatbotUrl: string;
-}
-
-interface ConnectorSummary {
-  webhookUrl: string;
-  ready: boolean;
-  aiConfigured?: boolean;
-  aiModel?: string;
 }
 
 function orderNodes(wf: MiniWorkflow): MiniNode[] {
@@ -46,35 +35,27 @@ export function ClientVisualMap({
   workflows,
   activeWorkflowId,
   onEditWorkflow,
+  onSaveZapierUrl,
 }: {
   businessId: number;
   workflows: MiniWorkflow[];
   activeWorkflowId: number | null;
   onEditWorkflow: (workflowId: number) => void;
+  onSaveZapierUrl: (workflowId: number, url: string) => Promise<void>;
 }) {
-  const [zapier, setZapier] = useState<ZapierSummary | null>(null);
-  const [conn, setConn] = useState<ConnectorSummary | null>(null);
+  const [editingLinkId, setEditingLinkId] = useState<number | null>(null);
+  const [linkDraft, setLinkDraft] = useState('');
+  const [savingId, setSavingId] = useState<number | null>(null);
+  const [linkError, setLinkError] = useState('');
   const [copied, setCopied] = useState('');
 
   const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:4317';
   const base = `/api/pilot/businesses/${businessId}`;
 
   useEffect(() => {
-    let alive = true;
-    Promise.all([
-      fetch(`${base}/zapier`).then((r) => (r.ok ? r.json() : null)),
-      fetch(base).then((r) => (r.ok ? r.json() : null)),
-    ])
-      .then(([z, c]) => {
-        if (!alive) return;
-        setZapier(z);
-        setConn(c);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [base]);
+    setEditingLinkId(null);
+    setLinkError('');
+  }, [businessId]);
 
   const copy = async (label: string, value: string) => {
     try {
@@ -86,47 +67,74 @@ export function ClientVisualMap({
     }
   };
 
+  const commitLink = async (workflowId: number) => {
+    setSavingId(workflowId);
+    setLinkError('');
+    try {
+      await onSaveZapierUrl(workflowId, linkDraft.trim());
+      setEditingLinkId(null);
+      setLinkDraft('');
+    } catch (e) {
+      setLinkError(e instanceof Error ? e.message : 'Could not save Zapier link.');
+    } finally {
+      setSavingId(null);
+    }
+  };
+
   return (
     <section
-      aria-label="Visual summary of client workflows and project links"
-      className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-5 shadow-sm space-y-4"
+      aria-label="Client Zapier workflow visuals and links"
+      className="space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-5 shadow-sm"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
         <div>
           <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-[var(--brand)]">
-            Client Visual Overview
+            Client Service Map (Zapier)
           </p>
           <h2 className="mt-0.5 text-base font-semibold">
-            What&apos;s built for this client ({workflows.length} workflow{workflows.length === 1 ? '' : 's'})
+            Visual of each Zapier workflow delivered to this client ({workflows.length})
           </h2>
         </div>
-        <span className="text-[11px] text-[var(--muted)]">
-          Edit any workflow below &amp; click <strong>Save</strong> to update this map live.
-        </span>
+        <a
+          href="https://zapier.com/app/zaps"
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-xs font-semibold hover:border-[var(--brand)] hover:text-[var(--brand)]"
+        >
+          <Zap size={12} className="text-[var(--brand)]" aria-hidden="true" /> Open Zapier Dashboard <ExternalLink size={11} aria-hidden="true" />
+        </a>
       </div>
 
-      {/* Live Visual Flow Rows */}
+      {linkError && (
+        <p role="alert" className="rounded-lg bg-[var(--danger-soft)] px-3 py-2 text-xs font-medium text-[var(--danger)]">
+          {linkError}
+        </p>
+      )}
+
       {workflows.length === 0 ? (
         <p className="rounded-xl bg-[var(--card-elevated)] p-4 text-xs text-[var(--muted)]">
-          No workflows built for this client yet. Pick a starter template below to create one.
+          No workflows linked for this client yet. Pick a starter template below to create a visual map and attach its Zapier URL.
         </p>
       ) : (
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           {workflows.map((wf) => {
             const ordered = orderNodes(wf);
             const isActive = wf.id === activeWorkflowId;
+            const isEditingLink = editingLinkId === wf.id;
+
             return (
-              <div
+              <article
                 key={wf.id}
-                className={`rounded-xl border p-3.5 transition ${
+                className={`rounded-xl border p-4 transition ${
                   isActive
-                    ? 'border-[var(--brand)] bg-[var(--brand-soft)]/30'
+                    ? 'border-[var(--brand)] bg-[var(--brand-soft)]/25'
                     : 'border-[var(--border)] bg-[var(--card-elevated)]'
                 }`}
               >
+                {/* Header */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <Workflow size={14} className="text-[var(--brand)]" aria-hidden="true" />
+                    <Workflow size={15} className="text-[var(--brand)]" aria-hidden="true" />
                     <span className="text-sm font-semibold">{wf.name}</span>
                     <span
                       className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
@@ -138,127 +146,156 @@ export function ClientVisualMap({
                       {wf.enabled ? 'Active' : 'Draft'}
                     </span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => void copy(`wf-${wf.id}`, JSON.stringify({ name: wf.name, enabled: wf.enabled, nodes: wf.nodes, edges: wf.edges }, null, 2))}
+                      onClick={() =>
+                        void copy(`wf-${wf.id}`, JSON.stringify({ name: wf.name, zapierUrl: wf.zapierUrl || '', nodes: wf.nodes, edges: wf.edges }, null, 2))
+                      }
                       className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--card)] px-2.5 text-xs font-medium hover:border-[var(--brand)]"
                     >
-                      <Copy size={11} aria-hidden="true" /> {copied === `wf-${wf.id}` ? 'Copied' : 'Copy JSON'}
+                      <Copy size={11} aria-hidden="true" /> {copied === `wf-${wf.id}` ? 'Copied' : 'Copy'}
                     </button>
-                    <a
-                      href="https://zapier.com/app/zaps"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--brand)] px-2.5 text-xs font-semibold text-white hover:bg-[var(--brand-hover)]"
-                    >
-                      <Zap size={11} aria-hidden="true" /> Open in Zapier <ExternalLink size={10} aria-hidden="true" />
-                    </a>
                     <button
                       type="button"
                       onClick={() => onEditWorkflow(wf.id)}
                       className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--card)] px-3 text-xs font-semibold hover:border-[var(--brand)] hover:text-[var(--brand)]"
                     >
-                      <Pencil size={12} aria-hidden="true" /> {isActive ? 'Editing below' : 'Edit'}
+                      <Pencil size={12} aria-hidden="true" /> {isActive ? 'Editing Visual' : 'Edit Visual'}
                     </button>
                   </div>
                 </div>
 
-                {/* Horizontal Step Chain */}
-                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                {/* Visual Representation of the Zapier Workflow */}
+                <div className="mt-3 flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] p-3">
                   {ordered.map((node, idx) => (
                     <span key={node.id} className="inline-flex items-center gap-1.5">
-                      <span className="rounded-lg border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[11px] font-medium">
+                      <span className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium">
                         {node.label}
                       </span>
                       {idx < ordered.length - 1 && (
-                        <ArrowRight size={12} className="text-[var(--brand)]" aria-hidden="true" />
+                        <ArrowRight size={13} className="text-[var(--brand)]" aria-hidden="true" />
                       )}
                     </span>
                   ))}
                 </div>
-              </div>
+
+                {/* Zapier Workflow Link DIRECTLY BELOW the visual representation */}
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  {isEditingLink ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void commitLink(wf.id);
+                      }}
+                      className="flex w-full flex-wrap items-center gap-2"
+                    >
+                      <input
+                        type="url"
+                        autoFocus
+                        value={linkDraft}
+                        onChange={(e) => setLinkDraft(e.target.value)}
+                        placeholder="https://zapier.com/editor/..."
+                        className="h-9 min-w-[220px] flex-1 rounded-lg border border-[var(--field-border)] bg-[var(--card)] px-3 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingId === wf.id}
+                        className="inline-flex h-9 items-center gap-1 rounded-lg bg-[var(--brand)] px-3 text-xs font-semibold text-white hover:bg-[var(--brand-hover)] disabled:opacity-50"
+                      >
+                        <Check size={12} aria-hidden="true" /> Save Link
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingLinkId(null);
+                          setLinkError('');
+                        }}
+                        className="h-9 rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 text-xs text-[var(--muted)]"
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  ) : wf.zapierUrl ? (
+                    <>
+                      <a
+                        href={wf.zapierUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-[var(--brand)] hover:underline"
+                      >
+                        <Zap size={13} className="shrink-0" aria-hidden="true" />
+                        <span className="truncate">Zapier Workflow: {wf.zapierUrl}</span>
+                        <ExternalLink size={12} className="shrink-0" aria-hidden="true" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingLinkId(wf.id);
+                          setLinkDraft(wf.zapierUrl || '');
+                          setLinkError('');
+                        }}
+                        className="shrink-0 text-[11px] font-medium text-[var(--muted)] hover:text-[var(--foreground)] hover:underline"
+                      >
+                        Change link
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="inline-flex items-center gap-1.5 text-[var(--muted)]">
+                        <Link2 size={13} aria-hidden="true" />
+                        No Zapier workflow link attached yet.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingLinkId(wf.id);
+                          setLinkDraft('');
+                          setLinkError('');
+                        }}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--brand)] px-3 text-xs font-semibold text-white hover:bg-[var(--brand-hover)]"
+                      >
+                        <Link2 size={11} aria-hidden="true" /> Attach Zapier Link
+                      </button>
+                    </>
+                  )}
+                </div>
+              </article>
             );
           })}
         </div>
       )}
 
-      {/* Direct Project & Integration Links Below */}
-      <div className="space-y-2 border-t border-[var(--border)] pt-3.5 text-xs">
-        <p className="font-semibold text-[var(--foreground)]">Project &amp; edit links</p>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
-            <span className="truncate">
-              <strong className="text-[var(--muted)]">Leads API:</strong>{' '}
-              <code className="font-mono">{origin}/api/v1/leads</code>
-            </span>
-            <button type="button" onClick={() => void copy('leads', `${origin}/api/v1/leads`)} className="shrink-0 font-semibold text-[var(--brand)] hover:underline">
-              {copied === 'leads' ? 'Copied' : <Copy size={12} aria-label="Copy Leads API URL" />}
-            </button>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
-            <span className="truncate">
-              <strong className="text-[var(--muted)]">Quotes API:</strong>{' '}
-              <code className="font-mono">{origin}/api/v1/quotes</code>
-            </span>
-            <button type="button" onClick={() => void copy('quotes', `${origin}/api/v1/quotes`)} className="shrink-0 font-semibold text-[var(--brand)] hover:underline">
-              {copied === 'quotes' ? 'Copied' : <Copy size={12} aria-label="Copy Quotes API URL" />}
-            </button>
-          </div>
-
-          <a
-            href="https://github.com/prxshant00/ledger-followup"
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 font-medium hover:border-[var(--brand)] hover:text-[var(--brand)]"
-          >
-            <span className="truncate">GitHub Repository</span>
-            <ExternalLink size={12} aria-hidden="true" />
-          </a>
-
-          {conn?.webhookUrl && (
-            <a
-              href={conn.webhookUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 font-medium hover:border-[var(--brand)] hover:text-[var(--brand)]"
-            >
-              <span className="inline-flex items-center gap-1.5 truncate">
-                <Zap size={12} className="text-[var(--brand)]" aria-hidden="true" /> Connected Webhook URL
-              </span>
-              <ExternalLink size={12} aria-hidden="true" />
-            </a>
-          )}
-
-          {zapier?.chatbotUrl && (
-            <a
-              href={zapier.chatbotUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 font-medium hover:border-[var(--brand)] hover:text-[var(--brand)]"
-            >
-              <span className="truncate">Zapier Chatbot Link</span>
-              <ExternalLink size={12} aria-hidden="true" />
-            </a>
-          )}
-
-          <a
-            href={`${base}/blueprints/n8n-missed-call`}
-            className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 font-medium hover:border-[var(--brand)] hover:text-[var(--brand)]"
-          >
-            <span className="truncate">n8n Missed Call Blueprint</span>
-            <Download size={12} aria-hidden="true" />
-          </a>
-
-          <a
-            href={`${base}/onboarding-pack?download=1`}
-            className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 font-medium hover:border-[var(--brand)] hover:text-[var(--brand)]"
-          >
-            <span className="truncate">Export Client Pack (.json)</span>
-            <Download size={12} aria-hidden="true" />
-          </a>
-        </div>
+      {/* Compact client intake & pack links */}
+      <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-3 text-[11px] text-[var(--muted)]">
+        <button
+          type="button"
+          onClick={() => void copy('leads', `${origin}/api/v1/leads`)}
+          className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 hover:border-[var(--brand)]"
+        >
+          <Copy size={11} aria-hidden="true" /> {copied === 'leads' ? 'Copied Leads URL' : 'Copy Leads API'}
+        </button>
+        <button
+          type="button"
+          onClick={() => void copy('quotes', `${origin}/api/v1/quotes`)}
+          className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 hover:border-[var(--brand)]"
+        >
+          <Copy size={11} aria-hidden="true" /> {copied === 'quotes' ? 'Copied Quotes URL' : 'Copy Quotes API'}
+        </button>
+        <a
+          href={`${base}/onboarding-pack?download=1`}
+          className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 hover:border-[var(--brand)]"
+        >
+          <Download size={11} aria-hidden="true" /> Export Client Pack
+        </a>
+        <a
+          href="https://github.com/prxshant00/ledger-followup"
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 hover:border-[var(--brand)]"
+        >
+          <ExternalLink size={11} aria-hidden="true" /> GitHub Repo
+        </a>
       </div>
     </section>
   );

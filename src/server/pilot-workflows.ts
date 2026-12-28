@@ -44,10 +44,29 @@ export interface WorkflowRecord {
   name: string;
   description: string;
   enabled: boolean;
+  zapierUrl: string;
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];
   createdAt: string;
   updatedAt: string;
+}
+
+export function isValidZapierWorkflowUrl(raw: unknown): boolean {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  try {
+    const u = new URL(trimmed);
+    const host = u.hostname.toLowerCase();
+    return (
+      u.protocol === 'https:' &&
+      !u.username &&
+      !u.password &&
+      (host === 'zapier.com' || host.endsWith('.zapier.com') || host.endsWith('.zapier.app'))
+    );
+  } catch {
+    return false;
+  }
 }
 
 export interface WorkflowStepTrace {
@@ -134,6 +153,10 @@ export function initVisualWorkflows(db: AppDatabase) {
       'created_at TEXT NOT NULL);' +
       'CREATE INDEX IF NOT EXISTS idx_visual_wf_runs ON pilot_visual_workflow_runs(business_id,workflow_id,id DESC);'
   );
+  const cols = db.prepare('PRAGMA table_info(pilot_visual_workflows)').all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === 'zapier_url')) {
+    db.exec("ALTER TABLE pilot_visual_workflows ADD COLUMN zapier_url TEXT NOT NULL DEFAULT ''");
+  }
 }
 
 function mapWorkflow(row: any): WorkflowRecord {
@@ -143,6 +166,7 @@ function mapWorkflow(row: any): WorkflowRecord {
     name: row.name,
     description: row.description,
     enabled: Boolean(row.enabled),
+    zapierUrl: row.zapier_url || '',
     nodes: JSON.parse(row.nodes_json),
     edges: JSON.parse(row.edges_json),
     createdAt: row.created_at,
@@ -217,16 +241,18 @@ export function createVisualWorkflow(db: AppDatabase, businessId: number, body: 
   initVisualWorkflows(db);
   const name = typeof body?.name === 'string' ? body.name.trim() : '';
   const description = typeof body?.description === 'string' ? body.description.trim().slice(0, 300) : '';
+  const zapierUrl = typeof body?.zapierUrl === 'string' ? body.zapierUrl.trim().slice(0, 500) : '';
   if (!name || name.length > 100) return { status: 400, body: { error: 'Workflow name is required (max 100 chars).' } };
+  if (!isValidZapierWorkflowUrl(zapierUrl)) return { status: 400, body: { error: 'Zapier link must be an HTTPS URL on zapier.com or zapier.app.' } };
   const graphError = validateWorkflowGraph(body?.nodes, body?.edges);
   if (graphError) return { status: 400, body: { error: graphError } };
 
   const now = iso();
   const inserted = db
     .prepare(
-      'INSERT INTO pilot_visual_workflows(business_id,name,description,enabled,nodes_json,edges_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)'
+      'INSERT INTO pilot_visual_workflows(business_id,name,description,enabled,zapier_url,nodes_json,edges_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)'
     )
-    .run(businessId, name, description, body?.enabled ? 1 : 0, JSON.stringify(body.nodes), JSON.stringify(body.edges), now, now);
+    .run(businessId, name, description, body?.enabled ? 1 : 0, zapierUrl, JSON.stringify(body.nodes), JSON.stringify(body.edges), now, now);
   const row = db.prepare('SELECT * FROM pilot_visual_workflows WHERE id=? AND business_id=?').get(Number(inserted.lastInsertRowid), businessId);
   return { status: 201, body: mapWorkflow(row) };
 }
@@ -241,17 +267,19 @@ export function updateVisualWorkflow(db: AppDatabase, businessId: number, workfl
   const name = 'name' in body ? String(body.name || '').trim() : existing.name;
   const description = 'description' in body ? String(body.description || '').trim().slice(0, 300) : existing.description;
   const enabled = 'enabled' in body ? (body.enabled ? 1 : 0) : existing.enabled;
+  const zapierUrl = 'zapierUrl' in body ? String(body.zapierUrl || '').trim().slice(0, 500) : (existing.zapier_url || '');
   const nodes = 'nodes' in body ? body.nodes : JSON.parse(existing.nodes_json);
   const edges = 'edges' in body ? body.edges : JSON.parse(existing.edges_json);
 
   if (!name || name.length > 100) return { status: 400, body: { error: 'Workflow name is required (max 100 chars).' } };
+  if (!isValidZapierWorkflowUrl(zapierUrl)) return { status: 400, body: { error: 'Zapier link must be an HTTPS URL on zapier.com or zapier.app.' } };
   const graphError = validateWorkflowGraph(nodes, edges);
   if (graphError) return { status: 400, body: { error: graphError } };
 
   const now = iso();
   db.prepare(
-    'UPDATE pilot_visual_workflows SET name=?,description=?,enabled=?,nodes_json=?,edges_json=?,updated_at=? WHERE id=? AND business_id=?'
-  ).run(name, description, enabled, JSON.stringify(nodes), JSON.stringify(edges), now, workflowId, businessId);
+    'UPDATE pilot_visual_workflows SET name=?,description=?,enabled=?,zapier_url=?,nodes_json=?,edges_json=?,updated_at=? WHERE id=? AND business_id=?'
+  ).run(name, description, enabled, zapierUrl, JSON.stringify(nodes), JSON.stringify(edges), now, workflowId, businessId);
   const row = db.prepare('SELECT * FROM pilot_visual_workflows WHERE id=? AND business_id=?').get(workflowId, businessId);
   return { status: 200, body: mapWorkflow(row) };
 }

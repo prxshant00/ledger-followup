@@ -56,6 +56,7 @@ interface WorkflowRecord {
   name: string;
   description: string;
   enabled: boolean;
+  zapierUrl: string;
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];
   createdAt: string;
@@ -196,6 +197,7 @@ export function WorkflowBuilderView({ businessId }: { businessId: number }) {
   const [draftName, setDraftName] = useState('');
   const [draftDesc, setDraftDesc] = useState('');
   const [draftEnabled, setDraftEnabled] = useState(false);
+  const [draftZapierUrl, setDraftZapierUrl] = useState('');
   const [nodes, setNodes] = useState<WorkflowNode[]>([]);
   const [edges, setEdges] = useState<WorkflowEdge[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -232,6 +234,7 @@ export function WorkflowBuilderView({ businessId }: { businessId: number }) {
         setDraftName(chosen.name);
         setDraftDesc(chosen.description);
         setDraftEnabled(chosen.enabled);
+        setDraftZapierUrl(chosen.zapierUrl || '');
         setNodes(chosen.nodes);
         setEdges(chosen.edges);
         setSelectedNodeId(chosen.nodes[0]?.id ?? null);
@@ -261,6 +264,7 @@ export function WorkflowBuilderView({ businessId }: { businessId: number }) {
     setDraftName(wf.name);
     setDraftDesc(wf.description);
     setDraftEnabled(wf.enabled);
+    setDraftZapierUrl(wf.zapierUrl || '');
     setNodes(wf.nodes);
     setEdges(wf.edges);
     setSelectedNodeId(wf.nodes[0]?.id ?? null);
@@ -302,6 +306,7 @@ export function WorkflowBuilderView({ businessId }: { businessId: number }) {
         name: draftName,
         description: draftDesc,
         enabled: draftEnabled,
+        zapierUrl: draftZapierUrl,
         nodes,
         edges,
       });
@@ -341,6 +346,7 @@ export function WorkflowBuilderView({ businessId }: { businessId: number }) {
         name: draftName,
         description: draftDesc,
         enabled: draftEnabled,
+        zapierUrl: draftZapierUrl,
         nodes,
         edges,
       });
@@ -495,7 +501,7 @@ export function WorkflowBuilderView({ businessId }: { businessId: number }) {
 
       <ClientVisualMap
         businessId={businessId}
-        workflows={workflows.map((wf) => (wf.id === activeId ? { ...wf, name: draftName, enabled: draftEnabled, nodes, edges } : wf))}
+        workflows={workflows.map((wf) => (wf.id === activeId ? { ...wf, name: draftName, enabled: draftEnabled, zapierUrl: draftZapierUrl, nodes, edges } : wf))}
         activeWorkflowId={activeId}
         onEditWorkflow={(id) => {
           const found = workflows.find((w) => w.id === id);
@@ -503,6 +509,12 @@ export function WorkflowBuilderView({ businessId }: { businessId: number }) {
             selectWorkflow(found);
             canvasRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
           }
+        }}
+        onSaveZapierUrl={async (workflowId, url) => {
+          await apiJson<WorkflowRecord>(`${base}/${workflowId}`, 'PATCH', { zapierUrl: url });
+          if (workflowId === activeId) setDraftZapierUrl(url);
+          await loadAll(workflowId === activeId ? activeId : activeId);
+          setNotice(url ? 'Zapier workflow link saved.' : 'Zapier workflow link cleared.');
         }}
       />
 
