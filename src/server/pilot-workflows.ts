@@ -18,7 +18,9 @@ export type WorkflowNodeType =
   | 'ai_draft'
   | 'emit_event'
   | 'queue_approval'
-  | 'review_request';
+  | 'review_request'
+  | 'appointment_reminder'
+  | 'invoice_reminder';
 
 export interface WorkflowNode {
   id: string;
@@ -99,6 +101,8 @@ export const NODE_CATALOG: NodeCatalogItem[] = [
   { type: 'emit_event', category: 'action', label: 'Send Signed Event', description: 'Dispatches a signed event to Zapier / n8n webhooks.', defaultConfig: { eventType: 'hot_lead' } },
   { type: 'queue_approval', category: 'action', label: 'Queue for Approval', description: 'Places a follow-up in Approvals for human review. Never auto-sends.', defaultConfig: { subject: 'Following up on your enquiry' } },
   { type: 'review_request', category: 'action', label: 'Google Review Request', description: 'Queues a post-job Google review request draft after a quote is won. Human-reviewed.', defaultConfig: { reviewUrl: 'https://g.page/r/YOUR-BUSINESS/review', delayHours: 2 } },
+  { type: 'appointment_reminder', category: 'action', label: 'Appointment Reminder', description: 'Queues a polite visit/callback reminder draft for human approval.', defaultConfig: { hoursBefore: 24, message: 'Quick reminder about your upcoming appointment.' } },
+  { type: 'invoice_reminder', category: 'action', label: 'Invoice Reminder', description: 'Queues a gentle post-job invoice check-in draft for human approval.', defaultConfig: { daysAfterWon: 7, message: 'Gentle reminder regarding your recent invoice.' } },
 ];
 
 const VALID_TYPES = new Set<string>(NODE_CATALOG.map((n) => n.type));
@@ -408,6 +412,24 @@ export function executeVisualWorkflow(
         msg = context.consent
           ? `Review request draft prepared (+${delayHours}h delay) for human approval${reviewUrl ? ` (${reviewUrl})` : ''}.`
           : 'Blocked: customer has not granted email consent for review requests.';
+      } else if (node.type === 'appointment_reminder') {
+        const hoursBefore = Number(node.config.hoursBefore ?? 24);
+        stepStatus = context.consent ? 'executed' : 'blocked';
+        if (mode === 'live' && context.consent && quoteId) {
+          logQuoteEvent(db, businessId, quoteId, 'updated', 'Appointment reminder queued', iso(), `Draft scheduled (-${hoursBefore}h before visit)`);
+        }
+        msg = context.consent
+          ? `Appointment reminder draft queued (-${hoursBefore}h) for human approval.`
+          : 'Blocked: customer has not granted email consent for reminders.';
+      } else if (node.type === 'invoice_reminder') {
+        const daysAfter = Number(node.config.daysAfterWon ?? 7);
+        stepStatus = context.consent ? 'executed' : 'blocked';
+        if (mode === 'live' && context.consent && quoteId) {
+          logQuoteEvent(db, businessId, quoteId, 'updated', 'Invoice reminder queued', iso(), `Draft scheduled (+${daysAfter}d after won job)`);
+        }
+        msg = context.consent
+          ? `Invoice reminder draft queued (+${daysAfter}d) for human approval.`
+          : 'Blocked: customer has not granted email consent for invoice reminders.';
       }
 
       steps.push({ nodeId: node.id, nodeType: node.type, label: node.label, status: stepStatus, message: msg });

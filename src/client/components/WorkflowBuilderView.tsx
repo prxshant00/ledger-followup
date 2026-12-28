@@ -29,7 +29,9 @@ type NodeType =
   | 'ai_draft'
   | 'emit_event'
   | 'queue_approval'
-  | 'review_request';
+  | 'review_request'
+  | 'appointment_reminder'
+  | 'invoice_reminder';
 
 interface WorkflowNode {
   id: string;
@@ -900,6 +902,34 @@ export function WorkflowBuilderView({ businessId }: { businessId: number }) {
                       />
                     </label>
                   </>
+                )}
+
+                {selectedNode.type === 'appointment_reminder' && (
+                  <label className="block font-medium">
+                    Hours before visit
+                    <input
+                      className="wf-field mt-1"
+                      type="number"
+                      min="1"
+                      max="168"
+                      value={String(selectedNode.config.hoursBefore ?? 24)}
+                      onChange={(e) => updateSelectedConfig('hoursBefore', Number(e.target.value) || 24)}
+                    />
+                  </label>
+                )}
+
+                {selectedNode.type === 'invoice_reminder' && (
+                  <label className="block font-medium">
+                    Days after won job
+                    <input
+                      className="wf-field mt-1"
+                      type="number"
+                      min="1"
+                      max="90"
+                      value={String(selectedNode.config.daysAfterWon ?? 7)}
+                      onChange={(e) => updateSelectedConfig('daysAfterWon', Number(e.target.value) || 7)}
+                    />
+                  </label>
                 )}
 
                 {/* Outgoing Connections */}

@@ -125,3 +125,31 @@ test('visual workflow dry-run handles cycles without looping', () => {
     db.close();
   }
 });
+
+test('appointment and invoice reminder nodes respect consent gate', () => {
+  const { db, bizA } = fixture();
+  try {
+    const created = createVisualWorkflow(db, bizA, {
+      name: 'Post-Job Essentials',
+      nodes: [
+        { id: 't1', type: 'quote_won', label: 'Won', x: 0, y: 0, config: {} },
+        { id: 'a1', type: 'appointment_reminder', label: 'Visit Reminder', x: 200, y: 0, config: { hoursBefore: 24 } },
+        { id: 'a2', type: 'invoice_reminder', label: 'Invoice Reminder', x: 400, y: 0, config: { daysAfterWon: 7 } },
+      ],
+      edges: [
+        { id: 'e1', from: 't1', to: 'a1' },
+        { id: 'e2', from: 'a1', to: 'a2' },
+      ],
+    });
+    const wfId = (created.body as { id: number }).id;
+
+    const blocked = executeVisualWorkflow(db, bizA, wfId, { consent: false }, 'dry_run');
+    assert.equal((blocked.body as any).steps.find((s: any) => s.nodeId === 'a1')?.status, 'blocked');
+
+    const ok = executeVisualWorkflow(db, bizA, wfId, { consent: true }, 'dry_run');
+    assert.equal((ok.body as any).steps.find((s: any) => s.nodeId === 'a1')?.status, 'executed');
+    assert.equal((ok.body as any).steps.find((s: any) => s.nodeId === 'a2')?.status, 'executed');
+  } finally {
+    db.close();
+  }
+});
