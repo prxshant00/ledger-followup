@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getLeads, getLead, createLead, updateLead, leadAction, leadTimeline } from './pilot-leads.js';
-import { aiConfigured, suggestEnquiry } from './pilot-ai.js';
+import { activeAiModel, aiConfigured, suggestEnquiry } from './pilot-ai.js';
 import {
   createVisualWorkflow,
   deleteVisualWorkflow,
@@ -323,7 +323,7 @@ export function installPilot(app:Express,db:AppDatabase) {
     const events=db.prepare('SELECT id,type,state,attempts,error,created_at FROM pilot_events WHERE business_id=? ORDER BY created_at DESC LIMIT 30').all(id);
     const audience=db.prepare('SELECT audience_id FROM pilot_audiences WHERE business_id=?').get(id) as any;
     const webhookHosts=(process.env.LEDGER_WEBHOOK_HOSTS || '').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);
-    const aiModel=aiConfigured() ? (process.env.OPENAI_MODEL || '') : '';
+    const aiModel=activeAiModel();
     return res.json({aiConfigured:aiConfigured(),aiModel,webhookHosts,live:!!settings?.live,notifyNew:settings?.notify_new!==0,notifyDue:settings?.notify_due!==0,ready:liveReady(),webhookUrl:settings?.hook_url || '',audienceId:audience?.audience_id || '',keys,events});
   });
   app.post('/api/pilot/businesses/:id/notifications',(req,res)=>{

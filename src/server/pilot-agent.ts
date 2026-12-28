@@ -1,5 +1,5 @@
 import type { AppDatabase } from './db.js';
-import { aiConfigured } from './pilot-ai.js';
+import { activeAiModel, aiConfigured } from './pilot-ai.js';
 import { emitPilotEvent, iso, liveReady } from './pilot-core.js';
 import {
   createVisualWorkflow,
@@ -70,7 +70,7 @@ export function getAgentContext(db: AppDatabase, businessId: number) {
       liveMode: Boolean(settings?.live) && liveReady(),
       resendReady: liveReady(),
       aiConfigured: aiConfigured(),
-      aiModel: aiConfigured() ? process.env.OPENAI_MODEL || '' : '',
+      aiModel: activeAiModel(),
     },
     metrics: { leadsCount, openQuotes, wonValue, workflowCount: wfCount },
   };
