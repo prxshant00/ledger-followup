@@ -15,6 +15,7 @@
     "lint": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.server.json",
     "pilot:setup": "node scripts/pilot-setup.mjs",
     "check:config": "node scripts/check-config.mjs",
+    "configure:integrations": "node scripts/configure-integrations.mjs",
     "zapier:test": "node scripts/zapier-verify.mjs",
     "backup": "node scripts/backup.mjs"
   },
