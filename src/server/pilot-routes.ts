@@ -10,6 +10,7 @@ import {
   executeVisualWorkflow,
   initVisualWorkflows,
   listVisualWorkflows,
+  triggerVisualWorkflowsForEvent,
   updateVisualWorkflow,
 } from './pilot-workflows.js';
 import {
@@ -177,7 +178,21 @@ export function installPilot(app:Express,db:AppDatabase) {
     if (!validId(req.params.id)) return fail(res,400,'Invalid enquiry ID.');
     const r=getLead(db,req.businessId!,Number(req.params.id)); return res.status(r.status).json(r.body);
   });
-  app.post('/api/v1/leads',(req:RawRequest,res)=>idempotent(db,req,res,()=>createLead(db,req.businessId!,req.body)));
+  app.post('/api/v1/leads',(req:RawRequest,res)=>idempotent(db,req,res,()=>{
+    const r=createLead(db,req.businessId!,req.body);
+    if (r.status===201) {
+      triggerVisualWorkflowsForEvent(db,req.businessId!,'lead_created',{
+        quoteId:(r.body as any).id,
+        name:req.body?.name,
+        service:req.body?.service,
+        source:req.body?.source,
+        value:Number(req.body?.value || 0),
+        consent:Boolean(req.body?.consent),
+        email:req.body?.email,
+      });
+    }
+    return r;
+  }));
   app.patch('/api/v1/leads/:id',(req:RawRequest,res)=>idempotent(db,req,res,()=>validId(req.params.id)?updateLead(db,req.businessId!,Number(req.params.id),req.body):{status:400,body:{error:'Invalid enquiry ID.'}}));
   app.post('/api/v1/leads/:id/:action',(req:RawRequest,res)=>idempotent(db,req,res,()=>{
     if (!validId(req.params.id) || (typeof req.params.action!=='string' || !['reply','opt-out','note'].includes(req.params.action))) return {status:400,body:{error:'Invalid enquiry action.'}};
@@ -200,6 +215,7 @@ export function installPilot(app:Express,db:AppDatabase) {
     const id=Number(inserted.lastInsertRowid);
     logQuoteEvent(db,b,id,'created','Quote created through API',at);
     if (v.hot) { db.prepare('INSERT INTO pilot_quote_flags(business_id,quote_id,hot) VALUES (?,?,1)').run(b,id); emitPilotEvent(db,b,'hot_lead',{quoteId:id}); }
+    triggerVisualWorkflowsForEvent(db,b,'quote_created',{quoteId:id,name:v.name,service:v.service,source:v.source||'api',value:v.value||0,consent:Boolean(v.consent),email});
     return {status:201,body:{id}};
   }));
   app.patch('/api/v1/quotes/:id',(req:RawRequest,res)=>idempotent(db,req,res,()=>{

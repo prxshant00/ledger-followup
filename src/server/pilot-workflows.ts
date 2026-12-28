@@ -421,3 +421,32 @@ export function executeVisualWorkflow(
     .get(Number(inserted.lastInsertRowid), businessId);
   return { status: 200, body: mapRun(runRow) };
 }
+
+/**
+ * Executes all enabled visual workflows for a business matching the given trigger type.
+ * Safe by design: never sends customer email directly; errors never break intake.
+ */
+export function triggerVisualWorkflowsForEvent(
+  db: AppDatabase,
+  businessId: number,
+  triggerType: 'lead_created' | 'quote_created' | 'reply_received' | 'quote_won' | 'follow_up_due',
+  payload: Record<string, any>
+): WorkflowRunResult[] {
+  initVisualWorkflows(db);
+  const rows = db
+    .prepare('SELECT id, nodes_json FROM pilot_visual_workflows WHERE business_id=? AND enabled=1 ORDER BY id')
+    .all(businessId) as Array<{ id: number; nodes_json: string }>;
+
+  const results: WorkflowRunResult[] = [];
+  for (const row of rows) {
+    try {
+      const nodes = JSON.parse(row.nodes_json) as WorkflowNode[];
+      if (!nodes.some((n) => n.type === triggerType)) continue;
+      const run = executeVisualWorkflow(db, businessId, row.id, payload, 'live');
+      if (run.status === 200) results.push(run.body as WorkflowRunResult);
+    } catch {
+      // Never block intake if a single workflow fails
+    }
+  }
+  return results;
+}
