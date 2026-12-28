@@ -95,26 +95,25 @@ if (rawHosts.length === 0) {
   }
 }
 
-// Low-cost OpenAI (Optional enquiry suggestions)
+// Low-cost OpenAI / Free local AI (Optional enquiry suggestions)
 const openaiKey = process.env.OPENAI_API_KEY || '';
 const openaiModel = process.env.OPENAI_MODEL || '';
-if (!openaiKey && !openaiModel) {
-  add('OpenAI (optional)', 'OPENAI_API_KEY / OPENAI_MODEL', 'OPTIONAL', 'Disabled. Recommended low-cost model: gpt-4.1-nano or gpt-4.1-mini');
+const freeAi = process.env.LEDGER_FREE_AI === '1';
+if (openaiKey && openaiModel) {
+  add('AI Suggestions', 'OPENAI_API_KEY', 'OK', 'Configured (hidden)');
+  const isLowCost = LOW_COST_MODELS.some((m) => openaiModel.toLowerCase().startsWith(m));
+  add(
+    'AI Suggestions',
+    'OPENAI_MODEL',
+    isLowCost ? 'OK' : 'WARN',
+    isLowCost
+      ? `${openaiModel} (low-cost tier)`
+      : `${openaiModel} (consider gpt-4.1-nano or gpt-4.1-mini to keep costs low)`
+  );
+} else if (freeAi) {
+  add('AI Suggestions', 'LEDGER_FREE_AI', 'OK', 'local-free enabled ($0 built-in triage, no API key required)');
 } else {
-  add('OpenAI (optional)', 'OPENAI_API_KEY', openaiKey ? 'OK' : 'MISSING', openaiKey ? 'Configured (hidden)' : 'Required with OPENAI_MODEL');
-  if (!openaiModel) {
-    add('OpenAI (optional)', 'OPENAI_MODEL', 'MISSING', 'Set a low-cost model, e.g. gpt-4.1-nano or gpt-4.1-mini');
-  } else {
-    const isLowCost = LOW_COST_MODELS.some((m) => openaiModel.toLowerCase().startsWith(m));
-    add(
-      'OpenAI (optional)',
-      'OPENAI_MODEL',
-      isLowCost ? 'OK' : 'WARN',
-      isLowCost
-        ? `${openaiModel} (low-cost tier)`
-        : `${openaiModel} (consider gpt-4.1-nano or gpt-4.1-mini to keep costs low)`
-    );
-  }
+  add('AI Suggestions', 'LEDGER_FREE_AI / OPENAI_API_KEY', 'OPTIONAL', 'Disabled. Set LEDGER_FREE_AI=1 or add OPENAI_API_KEY');
 }
 
 const liveReady =
@@ -148,7 +147,7 @@ if (asJson) {
   console.log('\n' + '-'.repeat(70));
   console.log(`Live email ready: ${liveReady ? 'YES' : 'NO (running safely in test mode)'}`);
   console.log(`Zapier outgoing ready: ${rawHosts.includes('hooks.zapier.com') ? 'YES (hooks.zapier.com allowlisted)' : 'NO (add hooks.zapier.com to LEDGER_WEBHOOK_HOSTS)'}`);
-  console.log(`AI suggestions enabled: ${openaiKey && openaiModel ? `YES (${openaiModel})` : 'NO'}`);
+  console.log(`AI suggestions enabled: ${openaiKey && openaiModel ? `YES (${openaiModel})` : freeAi ? 'YES (local-free · $0)' : 'NO'}`);
   console.log('');
 }
 
