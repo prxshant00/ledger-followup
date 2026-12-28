@@ -1,5 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bot, CheckCircle2, GitBranch, Send, Sparkles, Trash2, User, Zap } from 'lucide-react';
+import {
+  Activity,
+  ArrowRight,
+  Bot,
+  CheckCircle2,
+  GitBranch,
+  KeyRound,
+  Send,
+  Sparkles,
+  Trash2,
+  User,
+  Workflow,
+  Zap,
+} from 'lucide-react';
 
 interface ToolTrace {
   tool: string;
@@ -30,31 +43,96 @@ interface AgentContext {
   metrics: { leadsCount: number; openQuotes: number; wonValue: number; workflowCount: number };
 }
 
-const QUICK_PROMPTS = [
-  'Check my Zapier and n8n status',
-  'Build a missed call Zapier workflow',
-  'Create a quote workflow over £750 for Zapier',
-  'Run a dry-run test on my workflow',
-  'Send a test hot_lead event to Zapier',
-  'Show client summary',
+const STARTER_CARDS = [
+  {
+    icon: Zap,
+    title: 'Missed Call → Zapier',
+    prompt: 'Build a missed call Zapier workflow',
+    desc: 'Flag missed calls, draft AI reply, emit hot_lead',
+  },
+  {
+    icon: Workflow,
+    title: 'High-Value Quote Flow',
+    prompt: 'Create a quote workflow over £750 for Zapier',
+    desc: 'Branch on quote value and notify Zapier/n8n',
+  },
+  {
+    icon: Activity,
+    title: 'Dry-Run Simulator',
+    prompt: 'Run a dry-run test on my workflow',
+    desc: 'Trace every node safely without mutating data',
+  },
+  {
+    icon: KeyRound,
+    title: 'Check Connectors',
+    prompt: 'Check my Zapier and n8n status',
+    desc: 'Inspect API key, webhook URL, AI & Resend',
+  },
 ];
 
-function renderLines(text: string) {
-  return text.split('\n').map((line, i) => {
-    const clean = line.replaceAll('**', '').replaceAll('`', '');
-    if (clean.startsWith('- ')) {
+function formatInline(text: string, isUser: boolean) {
+  const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return tokens.map((tok, i) => {
+    if (tok.startsWith('**') && tok.endsWith('**')) {
       return (
-        <li key={i} className="ml-4 list-disc">
-          {clean.slice(2)}
-        </li>
+        <strong key={i} className="font-semibold">
+          {tok.slice(2, -2)}
+        </strong>
       );
     }
-    return clean ? (
-      <p key={i} className={i > 0 ? 'mt-1.5' : ''}>
-        {clean}
-      </p>
-    ) : null;
+    if (tok.startsWith('`') && tok.endsWith('`')) {
+      return (
+        <code
+          key={i}
+          className={`rounded px-1 py-0.5 font-mono text-[11px] ${
+            isUser
+              ? 'bg-white/20 text-white'
+              : 'border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)]'
+          }`}
+        >
+          {tok.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={i}>{tok}</span>;
   });
+}
+
+function renderFormatted(text: string, isUser: boolean) {
+  const lines = text.split('\n');
+  const blocks: React.ReactNode[] = [];
+  let listItems: string[] = [];
+
+  const flushList = (keyBase: number) => {
+    if (!listItems.length) return;
+    blocks.push(
+      <ul key={`ul-${keyBase}`} className="my-1.5 space-y-1 pl-4">
+        {listItems.map((item, idx) => (
+          <li key={idx} className="list-disc">
+            {formatInline(item, isUser)}
+          </li>
+        ))}
+      </ul>
+    );
+    listItems = [];
+  };
+
+  lines.forEach((line, i) => {
+    if (line.startsWith('- ')) {
+      listItems.push(line.slice(2));
+    } else {
+      flushList(i);
+      if (line.trim()) {
+        blocks.push(
+          <p key={`p-${i}`} className={blocks.length > 0 ? 'mt-1.5' : ''}>
+            {formatInline(line, isUser)}
+          </p>
+        );
+      }
+    }
+  });
+  flushList(lines.length);
+  return blocks;
 }
 
 export function AutomationAgentChat({
@@ -89,7 +167,7 @@ export function AutomationAgentChat({
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length]);
+  }, [messages.length, busy]);
 
   const send = async (text?: string) => {
     const msg = (text ?? input).trim();
@@ -120,18 +198,29 @@ export function AutomationAgentChat({
     setMessages([]);
   };
 
+  const fmtTime = (iso: string) =>
+    new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
   return (
-    <section className="rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-sm overflow-hidden" aria-label="Automation agent chat">
-      {/* Header with exact client context */}
+    <section
+      className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-sm"
+      aria-label="Automation agent chat"
+    >
+      {/* Architectural header */}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-5 py-4">
         <div className="flex items-center gap-3">
-          <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--brand-soft)] text-[var(--brand)]">
+          <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--brand)] text-white shadow-xs">
             <Bot size={20} aria-hidden="true" />
           </span>
           <div>
-            <h1 className="text-lg font-semibold leading-tight">
-              Zapier &amp; n8n Automation Agent
-            </h1>
+            <div className="flex items-center gap-2">
+              <h1 className="text-lg font-semibold leading-tight">
+                Zapier &amp; n8n Automation Agent
+              </h1>
+              <span className="rounded-full bg-[var(--brand-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-[var(--brand)]">
+                {context?.connectors.aiConfigured ? context.connectors.aiModel : 'Local · $0'}
+              </span>
+            </div>
             <p className="mt-0.5 text-xs text-[var(--muted)]">
               Scoped to <strong>{context?.business.name ?? 'this client'}</strong> ·{' '}
               {context?.metrics.leadsCount ?? 0} enquiries · {context?.metrics.openQuotes ?? 0} open quotes ·{' '}
@@ -145,7 +234,7 @@ export function AutomationAgentChat({
             onClick={onOpenBuilder}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--card)] px-3 text-xs font-semibold hover:border-[var(--brand)] hover:text-[var(--brand)]"
           >
-            <GitBranch size={13} aria-hidden="true" /> Visual Builder
+            <GitBranch size={13} aria-hidden="true" /> Open Visual Builder
           </button>
           {messages.length > 0 && (
             <button
@@ -160,69 +249,124 @@ export function AutomationAgentChat({
         </div>
       </header>
 
-      {/* Connector status strip */}
+      {/* Live status ribbon */}
       {context && (
-        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--card-elevated)] px-5 py-2.5 text-[11px] font-medium">
-          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--card)] px-2.5 py-0.5">
-            <Zap size={11} className="text-[var(--brand)]" aria-hidden="true" />
-            Zapier: {context.connectors.zapierAllowlisted ? 'Allowlisted' : 'Not set'}
+        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--card-elevated)] px-5 py-2 text-[11px] font-medium">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--card)] px-2.5 py-0.5">
+            <span className={`h-1.5 w-1.5 rounded-full ${context.connectors.zapierAllowlisted ? 'bg-[var(--success)]' : 'bg-[var(--warning)]'}`} />
+            Zapier {context.connectors.zapierAllowlisted ? 'Ready' : 'Unset'}
           </span>
-          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--card)] px-2.5 py-0.5">
-            Key: {context.connectors.hasApiKey ? 'Active' : 'Missing'}
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--card)] px-2.5 py-0.5">
+            <span className={`h-1.5 w-1.5 rounded-full ${context.connectors.hasApiKey ? 'bg-[var(--success)]' : 'bg-[var(--warning)]'}`} />
+            API Key {context.connectors.hasApiKey ? 'Active' : 'Missing'}
           </span>
-          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--card)] px-2.5 py-0.5">
-            Webhook: {context.connectors.webhookUrl ? 'Connected' : 'Unset'}
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--card)] px-2.5 py-0.5">
+            <span className={`h-1.5 w-1.5 rounded-full ${context.connectors.webhookUrl ? 'bg-[var(--success)]' : 'bg-[var(--muted)]'}`} />
+            Webhook {context.connectors.webhookUrl ? 'Connected' : 'Unset'}
           </span>
-          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--card)] px-2.5 py-0.5">
-            AI: {context.connectors.aiConfigured ? context.connectors.aiModel : 'Local Agent ($0)'}
-          </span>
-          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--card)] px-2.5 py-0.5">
-            Mode: {context.connectors.liveMode ? 'Live' : 'Test / Safe'}
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--card)] px-2.5 py-0.5">
+            <span className={`h-1.5 w-1.5 rounded-full ${context.connectors.liveMode ? 'bg-[var(--success)]' : 'bg-[var(--brand)]'}`} />
+            {context.connectors.liveMode ? 'Live Delivery' : 'Safe Test Mode'}
           </span>
         </div>
       )}
 
-      {/* Conversation area */}
-      <div className="max-h-[440px] min-h-[300px] overflow-y-auto p-5 space-y-4">
+      {/* Message stream */}
+      <div className="max-h-[460px] min-h-[320px] space-y-4 overflow-y-auto p-5">
         {messages.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-8 text-center">
-            <Sparkles size={28} className="text-[var(--brand)]" aria-hidden="true" />
-            <h2 className="mt-3 text-base font-semibold">Build &amp; run automations by chatting</h2>
-            <p className="mt-1 max-w-md text-xs text-[var(--muted)]">
-              Create Zapier/n8n workflows tied directly to <strong>{context?.business.name ?? 'this client'}</strong>, dry-run them safely, check connector readiness, or emit test events — all without leaving Ledger.
-            </p>
-            <div className="mt-5 flex max-w-2xl flex-wrap justify-center gap-2">
-              {QUICK_PROMPTS.map((prompt) => (
-                <button
-                  key={prompt}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void send(prompt)}
-                  className="rounded-full border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium hover:border-[var(--brand)] hover:text-[var(--brand)]"
-                >
-                  {prompt}
-                </button>
-              ))}
+          <div className="py-4">
+            <div className="mx-auto max-w-md text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--brand-soft)] text-[var(--brand)]">
+                <Sparkles size={22} aria-hidden="true" />
+              </div>
+              <h2 className="mt-3 text-base font-semibold">Build &amp; run client automations by chatting</h2>
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                Every workflow, dry-run, and Zapier/n8n event stays isolated to{' '}
+                <strong>{context?.business.name ?? 'this client'}</strong>.
+              </p>
+            </div>
+            <div className="mx-auto mt-5 grid max-w-2xl grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {STARTER_CARDS.map((card) => {
+                const Icon = card.icon;
+                return (
+                  <button
+                    key={card.title}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void send(card.prompt)}
+                    className="group flex items-start gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 text-left transition hover:border-[var(--brand)] hover:bg-[var(--brand-soft)]/30"
+                  >
+                    <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--brand-soft)] text-[var(--brand)]">
+                      <Icon size={15} aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center justify-between text-xs font-semibold">
+                        {card.title}
+                        <ArrowRight size={12} className="text-[var(--muted)] transition group-hover:translate-x-0.5 group-hover:text-[var(--brand)]" aria-hidden="true" />
+                      </span>
+                      <span className="mt-0.5 block text-[11px] text-[var(--muted)]">{card.desc}</span>
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         ) : (
           messages.map((m) => {
             const isUser = m.role === 'user';
             const builtWorkflow = m.tools.some((t) => t.tool === 'create_workflow' && t.status === 'ok');
+            const dryRunTool = m.tools.find((t) => t.tool === 'run_workflow_dry_run' && t.status === 'ok');
+            const drySteps = Array.isArray(dryRunTool?.data?.steps)
+              ? (dryRunTool!.data!.steps as Array<{ label: string; status: string }>)
+              : [];
+
             return (
               <div key={m.id} className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
                 <div
-                  className={`max-w-[85%] rounded-2xl border px-4 py-3 text-sm ${
+                  className={`max-w-[88%] rounded-2xl border px-4 py-3 text-xs leading-relaxed ${
                     isUser
-                      ? 'border-[var(--brand)] bg-[var(--brand)] text-white'
+                      ? 'border-[var(--brand)] bg-[var(--brand)] text-white shadow-xs'
                       : 'border-[var(--border)] bg-[var(--card-elevated)] text-[var(--foreground)]'
                   }`}
                 >
-                  <div className={`mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider ${isUser ? 'text-white/80' : 'text-[var(--muted)]'}`}>
-                    {isUser ? <User size={11} aria-hidden="true" /> : <Bot size={11} aria-hidden="true" />}
-                    {isUser ? 'You' : 'Automation Agent'}
+                  <div
+                    className={`mb-1.5 flex items-center justify-between gap-4 text-[10px] font-semibold uppercase tracking-wider ${
+                      isUser ? 'text-white/80' : 'text-[var(--muted)]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      {isUser ? <User size={11} aria-hidden="true" /> : <Bot size={11} aria-hidden="true" />}
+                      {isUser ? 'You' : 'Automation Agent'}
+                    </span>
+                    <span className="font-mono font-normal">{fmtTime(m.createdAt)}</span>
                   </div>
-                  <div className="text-xs leading-relaxed">{renderLines(m.content)}</div>
+
+                  <div>{renderFormatted(m.content, isUser)}</div>
+
+                  {/* Mini visual step flow for dry runs */}
+                  {drySteps.length > 0 && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--card)] p-2.5">
+                      {drySteps.map((s, idx) => (
+                        <span key={idx} className="inline-flex items-center gap-1.5">
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${
+                              s.status === 'blocked' || s.status === 'failed'
+                                ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
+                                : s.status === 'skipped'
+                                ? 'bg-[var(--card-elevated)] text-[var(--muted)]'
+                                : 'bg-[var(--success-soft)] text-[var(--success)]'
+                            }`}
+                          >
+                            {s.label}
+                          </span>
+                          {idx < drySteps.length - 1 && (
+                            <ArrowRight size={10} className="text-[var(--muted)]" aria-hidden="true" />
+                          )}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
                   {m.tools.length > 0 && (
                     <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-[var(--border)] pt-2">
                       {m.tools.map((t, idx) => (
@@ -236,11 +380,13 @@ export function AutomationAgentChat({
                               : 'bg-[var(--card)] text-[var(--muted)]'
                           }`}
                         >
-                          <CheckCircle2 size={10} aria-hidden="true" /> {t.tool}: {t.summary}
+                          <CheckCircle2 size={10} aria-hidden="true" />
+                          <span className="font-mono">{t.tool}</span>
                         </span>
                       ))}
                     </div>
                   )}
+
                   {builtWorkflow && (
                     <button
                       type="button"
@@ -255,16 +401,25 @@ export function AutomationAgentChat({
             );
           })
         )}
+
+        {busy && (
+          <div className="flex justify-start" role="status" aria-live="polite">
+            <div className="inline-flex items-center gap-2 rounded-2xl border border-[var(--border)] bg-[var(--card-elevated)] px-4 py-2.5 text-xs text-[var(--muted)]">
+              <Bot size={13} className="text-[var(--brand)]" aria-hidden="true" />
+              Running client-scoped tools…
+            </div>
+          </div>
+        )}
         <div ref={endRef} />
       </div>
 
-      {/* Input Bar */}
+      {/* Input composer */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
           void send();
         }}
-        className="border-t border-[var(--border)] bg-[var(--surface)] p-4 space-y-2"
+        className="space-y-2 border-t border-[var(--border)] bg-[var(--surface)] p-4"
       >
         {error && (
           <p role="alert" className="text-xs font-medium text-[var(--danger)]">
@@ -276,7 +431,7 @@ export function AutomationAgentChat({
             aria-label="Message the Zapier and n8n automation agent"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask the agent to build a workflow, run a dry-run, check Zapier/n8n, or emit a test event..."
+            placeholder="e.g. Build a quote workflow over £600 for Zapier, or run a dry-run test..."
             className="h-11 flex-1 rounded-xl border border-[var(--field-border)] bg-[var(--card)] px-3.5 text-sm"
           />
           <button
@@ -288,6 +443,9 @@ export function AutomationAgentChat({
             {busy ? 'Running…' : 'Send'}
           </button>
         </div>
+        <p className="text-[10px] text-[var(--muted)]">
+          Press <kbd className="rounded border border-[var(--border)] bg-[var(--card)] px-1 font-mono">Enter</kbd> to send · All emails require human approval and test mode blocks live sends.
+        </p>
       </form>
     </section>
   );
