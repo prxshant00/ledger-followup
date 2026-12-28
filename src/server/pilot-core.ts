@@ -83,7 +83,7 @@ export function encryptSecret(secret: string) {
   const encrypted = Buffer.concat([cipher.update(secret,'utf8'),cipher.final()]);
   return Buffer.concat([iv,cipher.getAuthTag(),encrypted]).toString('base64');
 }
-function decryptSecret(value: string) {
+export function decryptSecret(value: string) {
   const key = Buffer.from(process.env.LEDGER_MASTER_KEY || '', 'base64');
   const b = Buffer.from(value,'base64');
   const decipher = crypto.createDecipheriv('aes-256-gcm',key,b.subarray(0,12));

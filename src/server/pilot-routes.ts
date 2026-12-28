@@ -25,6 +25,13 @@ import {
   listBlueprints,
   provisionClient,
 } from './pilot-onboarding.js';
+import {
+  callZapierMcpTool,
+  getZapierConfig,
+  initPilotZapier,
+  listZapierMcpTools,
+  saveZapierConfig,
+} from './pilot-zapier.js';
 import { leadReport, leadReportCsv } from './pilot-lead-report.js';
 import { allowedWebhookUrl } from './webhook-transport.js';
 import type { AppDatabase } from './db.js';
@@ -91,6 +98,7 @@ export function installPilot(app:Express,db:AppDatabase) {
   initPilot(db);
   initVisualWorkflows(db);
   initPilotAgent(db);
+  initPilotZapier(db);
   app.get('/api/pilot/session',(req,res)=>res.json({authenticated:signedIn(db,req),configured:Boolean(process.env.LEDGER_ADMIN_PASSWORD && process.env.LEDGER_ADMIN_PASSWORD.length>=12)}));
   app.post('/api/pilot/login',(req,res)=>{
     if (!originAllowed(req)) return fail(res,403,'Invalid origin.');
@@ -463,6 +471,22 @@ export function installPilot(app:Express,db:AppDatabase) {
       res.setHeader('Content-Disposition',`attachment; filename="ledger-client-${b}-pack.json"`);
     }
     return res.status(r.status).json(r.body);
+  });
+  app.get('/api/pilot/businesses/:id/zapier',(req,res)=>{
+    const b=Number(req.params.id); if (!validId(req.params.id) || !businessExists(db,b)) return fail(res,404,'Business not found.');
+    return res.json(getZapierConfig(db,b));
+  });
+  app.post('/api/pilot/businesses/:id/zapier',(req,res)=>{
+    const b=Number(req.params.id); if (!validId(req.params.id) || !businessExists(db,b)) return fail(res,404,'Business not found.');
+    const r=saveZapierConfig(db,b,req.body || {}); return res.status(r.status).json(r.body);
+  });
+  app.post('/api/pilot/businesses/:id/zapier/tools',async (req,res)=>{
+    const b=Number(req.params.id); if (!validId(req.params.id) || !businessExists(db,b)) return fail(res,404,'Business not found.');
+    const r=await listZapierMcpTools(db,b); return res.status(r.status).json(r.body);
+  });
+  app.post('/api/pilot/businesses/:id/zapier/call',async (req,res)=>{
+    const b=Number(req.params.id); if (!validId(req.params.id) || !businessExists(db,b)) return fail(res,404,'Business not found.');
+    const r=await callZapierMcpTool(db,b,req.body?.name,req.body?.arguments || {}); return res.status(r.status).json(r.body);
   });
 }
 

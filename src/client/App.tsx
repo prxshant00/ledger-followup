@@ -27,7 +27,7 @@ import { formatMoney } from './lib/format';
 import { PilotPanel, PilotLogout } from './components/PilotAccess';
 import { WorkflowBuilderView } from './components/WorkflowBuilderView';
 import { ExternalConnectorsPanel } from './components/ExternalConnectorsPanel';
-import { AutomationAgentChat } from './components/AutomationAgentChat';
+import { ZapierStudioPanel } from './components/ZapierStudioPanel';
 import { ClientOnboardingModal } from './components/ClientOnboardingModal';
 import { DashboardView } from './components/DashboardView';
 import { LeadInboxView } from './components/LeadInboxView';
@@ -70,7 +70,7 @@ export function App() {
   const [overview, setOverview] = useState<Awaited<ReturnType<typeof api.getOverview>> | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [quotesSubTab, setQuotesSubTab] = useState<'list' | 'inbox' | 'outbox'>('list');
-  const [integrationsSubTab, setIntegrationsSubTab] = useState<'agent' | 'builder' | 'api'>('agent');
+  const [integrationsSubTab, setIntegrationsSubTab] = useState<'zapier' | 'builder' | 'api'>('zapier');
   const [settingsSubTab, setSettingsSubTab] = useState<'report' | 'settings'>('report');
   const [inboxQuoteId, setInboxQuoteId] = useState<number | null>(null);
 
@@ -503,7 +503,7 @@ export function App() {
                   <div className="space-y-5">
                     <div className="no-scrollbar flex w-fit max-w-full overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--card)] p-1 shadow-xs">
                       {[
-                        { id: 'agent', label: 'Agent Chat' },
+                        { id: 'zapier', label: 'Zapier Studio' },
                         { id: 'builder', label: 'Visual Workflows' },
                         { id: 'api', label: 'API & Webhooks' },
                       ].map((sub) => (
@@ -521,14 +521,10 @@ export function App() {
                         </button>
                       ))}
                     </div>
-                    {integrationsSubTab === 'agent' && (
+                    {integrationsSubTab === 'zapier' && (
                       <>
                         <ExternalConnectorsPanel key={`conn-${selectedBusiness.id}`} businessId={selectedBusiness.id} />
-                        <AutomationAgentChat
-                          key={`agent-${selectedBusiness.id}`}
-                          businessId={selectedBusiness.id}
-                          onOpenBuilder={() => setIntegrationsSubTab('builder')}
-                        />
+                        <ZapierStudioPanel key={`zap-${selectedBusiness.id}`} businessId={selectedBusiness.id} />
                       </>
                     )}
                     {integrationsSubTab === 'builder' && (
@@ -669,7 +665,7 @@ export function App() {
           await refreshGlobal();
           setSelectedBusinessId(bizId);
           setActiveTab(openAutomations ? 'integrations' : 'home');
-          if (openAutomations) setIntegrationsSubTab('agent');
+          if (openAutomations) setIntegrationsSubTab('zapier');
           notify('Client provisioned with workflows and API key.');
         }}
       />
