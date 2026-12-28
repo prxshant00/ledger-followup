@@ -17,7 +17,8 @@ export type WorkflowNodeType =
   | 'create_alert'
   | 'ai_draft'
   | 'emit_event'
-  | 'queue_approval';
+  | 'queue_approval'
+  | 'review_request';
 
 export interface WorkflowNode {
   id: string;
@@ -97,6 +98,7 @@ export const NODE_CATALOG: NodeCatalogItem[] = [
   { type: 'ai_draft', category: 'action', label: 'AI Draft (Review Only)', description: 'Prepares a PII-redacted low-cost AI draft note. Never sends email.', defaultConfig: { mode: 'note_only' } },
   { type: 'emit_event', category: 'action', label: 'Send Signed Event', description: 'Dispatches a signed event to Zapier / n8n webhooks.', defaultConfig: { eventType: 'hot_lead' } },
   { type: 'queue_approval', category: 'action', label: 'Queue for Approval', description: 'Places a follow-up in Approvals for human review. Never auto-sends.', defaultConfig: { subject: 'Following up on your enquiry' } },
+  { type: 'review_request', category: 'action', label: 'Google Review Request', description: 'Queues a post-job Google review request draft after a quote is won. Human-reviewed.', defaultConfig: { reviewUrl: 'https://g.page/r/YOUR-BUSINESS/review', delayHours: 2 } },
 ];
 
 const VALID_TYPES = new Set<string>(NODE_CATALOG.map((n) => n.type));
@@ -396,6 +398,16 @@ export function executeVisualWorkflow(
         msg = context.consent
           ? 'Queued draft for explicit human review in Approvals (never auto-sent).'
           : 'Blocked: customer has not granted email consent.';
+      } else if (node.type === 'review_request') {
+        const reviewUrl = String(node.config.reviewUrl || '').trim();
+        const delayHours = Number(node.config.delayHours ?? 2);
+        stepStatus = context.consent ? 'executed' : 'blocked';
+        if (mode === 'live' && context.consent && quoteId) {
+          logQuoteEvent(db, businessId, quoteId, 'updated', 'Review request queued', iso(), `Draft scheduled (+${delayHours}h) for ${reviewUrl || 'Google Review link'}`);
+        }
+        msg = context.consent
+          ? `Review request draft prepared (+${delayHours}h delay) for human approval${reviewUrl ? ` (${reviewUrl})` : ''}.`
+          : 'Blocked: customer has not granted email consent for review requests.';
       }
 
       steps.push({ nodeId: node.id, nodeType: node.type, label: node.label, status: stepStatus, message: msg });

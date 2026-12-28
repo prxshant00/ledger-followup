@@ -59,7 +59,9 @@ test('suggestEnquiry redacts PII, caps output tokens, caches repeats, and logs u
                 type: 'output_text',
                 text: JSON.stringify({
                   category: 'Boiler Repair',
+                  urgency: 'emergency',
                   summary: 'Customer reported a boiler leak.',
+                  followUpQuestions: ['Is water still leaking?', 'What is your postcode?'],
                   draft: 'Thanks for getting in touch about your boiler leak. We will call you back shortly.',
                 }),
               },

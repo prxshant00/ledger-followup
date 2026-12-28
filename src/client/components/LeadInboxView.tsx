@@ -139,7 +139,18 @@ export function LeadInboxView({businessId,onRefresh}:{businessId:number;onRefres
       rows.length===0?<div className="lead-empty"><Inbox size={30}/><h3>{leads.length?'No matching enquiries':'Your inbox is ready'}</h3><p>{leads.length?'Try another search or stage filter.':'Add a missed call or connect your enquiry source using the API.'}</p>{!leads.length&&<button className="lead-primary" onClick={()=>setEditor(null)}><Plus size={16}/>Add first enquiry</button>}</div>:
       <div className="lead-rows">{rows.map(l=><button key={l.id} className="lead-row" onClick={()=>setEditor(l)}>
         <span className="lead-avatar">{l.name.split(/\s+/).slice(0,2).map(s=>s[0]).join('').toUpperCase()}</span>
-        <span className="lead-person"><strong>{l.name}</strong><small>{l.service} · {l.location||l.source}</small></span>
+        <span className="lead-person">
+          <strong>{l.name}</strong>
+          <small>
+            {l.service} · {l.location || l.source}
+            {l.stage === 'new' && (() => {
+              const mins = Math.max(0, Math.floor((now - Date.parse(l.createdAt)) / 60000));
+              const label = mins < 5 ? `${mins}m · Fast` : mins < 15 ? `${mins}m · Reply soon` : mins < 60 ? `${mins}m · Overdue` : `${Math.floor(mins / 60)}h · Overdue`;
+              const cls = mins < 5 ? 'text-[var(--success)]' : mins < 15 ? 'text-[var(--warning)]' : 'text-[var(--danger)]';
+              return <> · <span className={`font-semibold ${cls}`}>{label}</span></>;
+            })()}
+          </small>
+        </span>
         <span className={'lead-badge lead-badge-'+l.stage}>{stages[l.stage]}</span>
         <span className="lead-due">{l.dueAt?<><CalendarClock size={15}/>{dateLabel(l.dueAt)}</>:l.phone&&!l.email?<><Phone size={15}/>Callback</>:'—'}</span>
         <ArrowUpRight className="lead-arrow" size={16}/>

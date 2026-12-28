@@ -28,7 +28,8 @@ type NodeType =
   | 'create_alert'
   | 'ai_draft'
   | 'emit_event'
-  | 'queue_approval';
+  | 'queue_approval'
+  | 'review_request';
 
 interface WorkflowNode {
   id: string;
@@ -139,6 +140,21 @@ const TEMPLATES: Array<{
       { id: 'e1', from: 't1', to: 'c1' },
       { id: 'e2', from: 'c1', to: 'a1', branch: 'true' },
       { id: 'e3', from: 'c1', to: 'a2', branch: 'false' },
+    ],
+  },
+  {
+    name: 'Won Job → Google Review',
+    description: 'Queue a polite, consent-checked Google review request after a job is won.',
+    nodes: [
+      { id: 't1', type: 'quote_won', label: 'Quote Won', x: 40, y: 170, config: {} },
+      { id: 'c1', type: 'condition', label: 'Consent Recorded', x: 330, y: 170, config: { field: 'consent', operator: 'is_true', value: 'true' } },
+      { id: 'a1', type: 'review_request', label: 'Google Review Request', x: 630, y: 100, config: { reviewUrl: 'https://g.page/r/YOUR-BUSINESS/review', delayHours: 2 } },
+      { id: 'a2', type: 'emit_event', label: 'Notify Zapier / n8n', x: 630, y: 260, config: { eventType: 'won' } },
+    ],
+    edges: [
+      { id: 'e1', from: 't1', to: 'c1' },
+      { id: 'e2', from: 'c1', to: 'a1', branch: 'true' },
+      { id: 'e3', from: 'a1', to: 'a2' },
     ],
   },
 ];
@@ -858,6 +874,32 @@ export function WorkflowBuilderView({ businessId }: { businessId: number }) {
                       onChange={(e) => updateSelectedConfig('subject', e.target.value)}
                     />
                   </label>
+                )}
+
+                {selectedNode.type === 'review_request' && (
+                  <>
+                    <label className="block font-medium">
+                      Google Review Link
+                      <input
+                        className="wf-field mt-1"
+                        type="url"
+                        placeholder="https://g.page/r/..."
+                        value={String(selectedNode.config.reviewUrl || '')}
+                        onChange={(e) => updateSelectedConfig('reviewUrl', e.target.value)}
+                      />
+                    </label>
+                    <label className="block font-medium">
+                      Delay after won job (hours)
+                      <input
+                        className="wf-field mt-1"
+                        type="number"
+                        min="0"
+                        max="168"
+                        value={String(selectedNode.config.delayHours ?? 2)}
+                        onChange={(e) => updateSelectedConfig('delayHours', Number(e.target.value) || 0)}
+                      />
+                    </label>
+                  </>
                 )}
 
                 {/* Outgoing Connections */}
