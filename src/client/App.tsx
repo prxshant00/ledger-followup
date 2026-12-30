@@ -189,7 +189,7 @@ export function App() {
                   setSelectedBusinessId(Number(e.target.value));
                 }
               }}
-              className="!h-9 max-w-[165px] rounded-lg border border-[var(--border)] bg-[var(--card-elevated)] px-2.5 text-sm font-medium"
+              className="!h-9 min-w-0 max-w-[165px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--card-elevated)] px-2.5 text-sm font-medium"
             >
               {businesses.length > 1 && <option value="all">All Businesses</option>}
               {businesses.map((b) => (
@@ -203,7 +203,7 @@ export function App() {
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
@@ -220,6 +220,7 @@ export function App() {
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
           </button>
+          <PilotLogout compact />
         </div>
       </header>
 

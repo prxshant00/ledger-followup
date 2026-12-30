@@ -137,7 +137,7 @@ export function DashboardView({
             <h2 className="text-lg font-semibold">Automation Status</h2>
             <ul className="mt-4 space-y-3 text-sm">
               <li className="flex items-center justify-between"><span className="text-[var(--muted)]">Follow-up schedule</span><span className="font-medium">Days {business.followUpDays.join(', ')}</span></li>
-              <li className="flex items-center justify-between"><span className="text-[var(--muted)]">Delivery mode</span><span className="font-medium">{pilotMode}</span></li>
+              <li className="flex items-center justify-between gap-2"><span className="text-[var(--muted)]">Delivery mode</span><span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${pilotMode.startsWith('Live')?'bg-[var(--success-soft)] text-[var(--success)]':pilotMode==='Unavailable'?'bg-[var(--danger-soft)] text-[var(--danger)]':'bg-[var(--warning-soft)] text-[var(--warning)]'}`}>{pilotMode}</span></li>
               <li className="flex items-center justify-between"><span className="text-[var(--muted)]">Suppressed contacts</span><span className="font-medium">{metrics.suppressedCount} blocked</span></li>
             </ul>
           </div>

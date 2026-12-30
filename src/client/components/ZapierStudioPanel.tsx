@@ -218,9 +218,9 @@ export function ZapierStudioPanel({ businessId }: { businessId: number }) {
               <div className="max-h-[260px] space-y-2 overflow-y-auto">
                 {tools.map((tool) => (
                   <div key={tool.name} className="rounded-xl border border-[var(--border)] bg-[var(--card-elevated)] p-3 text-xs space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="font-mono font-semibold">{tool.name}</p>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-mono font-semibold">{tool.name}</p>
                         {tool.description && <p className="mt-0.5 text-[11px] text-[var(--muted)]">{tool.description}</p>}
                       </div>
                       <button
@@ -282,14 +282,14 @@ export function ZapierStudioPanel({ businessId }: { businessId: number }) {
               e.preventDefault();
               void saveConfig({ chatbotUrl: chatbotUrlInput }, 'Zapier Chatbot embed URL saved.');
             }}
-            className="flex gap-2"
+            className="flex flex-wrap gap-2"
           >
             <input
               type="url"
               value={chatbotUrlInput}
               onChange={(e) => setChatbotUrlInput(e.target.value)}
               placeholder="https://my-ledger-bot.zapier.app"
-              className="h-10 flex-1 rounded-lg border border-[var(--field-border)] bg-[var(--surface)] px-3 text-xs"
+              className="h-10 min-w-[180px] flex-1 rounded-lg border border-[var(--field-border)] bg-[var(--surface)] px-3 text-xs"
             />
             <button
               type="submit"
