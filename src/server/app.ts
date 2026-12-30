@@ -149,6 +149,7 @@ function escapeCsvCell(val: unknown): string {
 export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): express.Express {
   const quoteReadTable = options.pilot ? 'pilot_visible_quotes' : 'quotes';
   const app = express();
+  if (options.pilot) app.set('trust proxy', 1);
   if (!options.pilot) app.use(cors());
   if (options.pilot) app.use((req,res,next)=>{
     res.locals.requestId=randomUUID();
@@ -157,7 +158,7 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
     res.set('X-Frame-Options','DENY');
     res.set('Referrer-Policy','no-referrer');
     if (req.path.startsWith('/api/')) res.set('Cache-Control','no-store');
-    if (process.env.NODE_ENV==='production') res.set('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-src https://*.zapier.app https://zapier.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+    if (process.env.NODE_ENV==='production' || process.env.LEDGER_PUBLIC_URL?.startsWith('https://')) res.set('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-src https://*.zapier.app https://zapier.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
     next();
   });
   app.use(

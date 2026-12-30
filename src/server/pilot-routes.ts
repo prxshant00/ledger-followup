@@ -2,6 +2,7 @@ import type { Express, Request, Response, NextFunction } from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import net from 'node:net';
 import { getLeads, getLead, createLead, updateLead, leadAction, leadTimeline } from './pilot-leads.js';
 import { activeAiModel, aiConfigured, suggestEnquiry } from './pilot-ai.js';
 import {
@@ -94,6 +95,13 @@ function validateQuote(body:any,partial:boolean):string | null {
   for (const k of ['consent','hot']) if (k in body && typeof body[k] !== 'boolean') return 'Invalid ' + k + '.';
   return null;
 }
+function clientIp(req:Request) {
+  const peer = req.socket?.remoteAddress || '';
+  const isLoopback = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
+  const cfIp = (req.get('cf-connecting-ip') || '').trim();
+  if (isLoopback && cfIp && net.isIP(cfIp)) return cfIp;
+  return req.ip || peer || 'unknown';
+}
 export function installPilot(app:Express,db:AppDatabase) {
   initPilot(db);
   initVisualWorkflows(db);
@@ -102,7 +110,7 @@ export function installPilot(app:Express,db:AppDatabase) {
   app.get('/api/pilot/session',(req,res)=>res.json({authenticated:signedIn(db,req),configured:Boolean(process.env.LEDGER_ADMIN_PASSWORD && process.env.LEDGER_ADMIN_PASSWORD.length>=12)}));
   app.post('/api/pilot/login',(req,res)=>{
     if (!originAllowed(req)) return fail(res,403,'Invalid origin.');
-    if (!limit(db,'login:' + (req.ip || 'unknown'),10,300)) return fail(res,429,'Too many attempts. Try again later.');
+    if (!limit(db,'login:' + clientIp(req),10,300)) return fail(res,429,'Too many attempts. Try again later.');
     const password = process.env.LEDGER_ADMIN_PASSWORD || '';
     if (password.length<12) return fail(res,503,'Administrator password is not configured.');
     if (typeof req.body?.password !== 'string' || req.body.password.length>1024 || !same(req.body.password,password)) return fail(res,401,'Invalid password.');

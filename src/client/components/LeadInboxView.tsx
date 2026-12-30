@@ -31,7 +31,8 @@ function LeadEditor({lead,businessId,onClose,onSaved}:{lead:Lead|null;businessId
   const [showReply,setShowReply]=useState(false);
   const [note,setNote]=useState('');
   const [aiAvailable,setAiAvailable]=useState(false);
-  useEffect(()=>{let active=true;call('/api/pilot/businesses/'+businessId).then(s=>{if(active)setAiAvailable(!!s.aiConfigured);}).catch(()=>{});return ()=>{active=false;};},[businessId]);
+  const [aiModel,setAiModel]=useState('');
+  useEffect(()=>{let active=true;call('/api/pilot/businesses/'+businessId).then(s=>{if(active){setAiAvailable(!!s.aiConfigured);setAiModel(String(s.aiModel||''));}}).catch(()=>{});return ()=>{active=false;};},[businessId]);
   const [ai,setAi]=useState<{category:string;summary:string;draft:string}|null>(null);
   const [timeline,setTimeline]=useState<Array<{id:number;summary:string;createdAt:string}>|null>(null);
   useEffect(()=>{
@@ -59,7 +60,11 @@ function LeadEditor({lead,businessId,onClose,onSaved}:{lead:Lead|null;businessId
     } catch(e) {setError(e instanceof Error?e.message:'Unable to save.');} finally {setBusy(false);}
   }
   async function suggest() {
-    if(!lead || !window.confirm('Send the service and enquiry notes to OpenAI for a suggested summary and draft? Notes may contain personal information and API usage may incur charges.')) return;
+    if(!lead) return;
+    const promptText = aiModel === 'local-free'
+      ? 'Generate a free local triage summary and reply draft? No data leaves your server and there are no API charges.'
+      : `Send the PII-redacted service and enquiry notes to ${aiModel || 'the configured AI model'} for a suggested summary and draft? API usage may incur charges.`;
+    if(!window.confirm(promptText)) return;
     setBusy(true);setError('');
     try {setAi(await call(base+'/'+lead.id+'/suggest','POST',{shareDetails:true}));}
     catch(e){setError(e instanceof Error?e.message:'AI assistance unavailable.');}finally{setBusy(false);}
