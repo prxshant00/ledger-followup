@@ -528,10 +528,7 @@ export function App() {
                       </>
                     )}
                     {integrationsSubTab === 'builder' && (
-                      <>
-                        <ExternalConnectorsPanel key={`conn-b-${selectedBusiness.id}`} businessId={selectedBusiness.id} />
-                        <WorkflowBuilderView key={selectedBusiness.id} businessId={selectedBusiness.id} />
-                      </>
+                      <WorkflowBuilderView key={selectedBusiness.id} businessId={selectedBusiness.id} />
                     )}
                     {integrationsSubTab === 'api' && <PilotPanel businessId={selectedBusiness.id} section="integrations" />}
                   </div>

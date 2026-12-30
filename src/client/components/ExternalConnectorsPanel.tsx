@@ -199,11 +199,14 @@ export function ExternalConnectorsPanel({ businessId }: { businessId: number }) 
         </div>
 
         <div className="flex flex-col rounded-xl border border-[var(--border)] bg-[var(--card-elevated)] p-3.5">
-          <span className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-sm font-semibold">
+          <span className="flex items-center justify-between gap-2">
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-sm font-semibold">
               <Bot size={15} className="text-[var(--brand)]" aria-hidden="true" /> AI Drafts
             </span>
-            <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${status?.aiConfigured ? 'bg-[var(--success-soft)] text-[var(--success)]' : 'bg-[var(--card)] text-[var(--muted)]'}`}>
+            <span
+              title={status?.aiConfigured ? status.aiModel || 'On' : 'Off'}
+              className={`max-w-[140px] truncate rounded-full px-2 py-0.5 text-[10px] font-semibold ${status?.aiConfigured ? 'bg-[var(--success-soft)] text-[var(--success)]' : 'bg-[var(--card)] text-[var(--muted)]'}`}
+            >
               {status?.aiConfigured ? status.aiModel || 'On' : 'Off'}
             </span>
           </span>

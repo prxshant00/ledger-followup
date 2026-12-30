@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Bot,
   GitBranch,
+  LayoutGrid,
   Link2,
   Play,
   Plus,
@@ -203,6 +204,7 @@ export function WorkflowBuilderView({ businessId }: { businessId: number }) {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [linkingFrom, setLinkingFrom] = useState<{ id: string; branch?: 'true' | 'false' } | null>(null);
   const [addType, setAddType] = useState<NodeType>('add_note');
+  const [showTemplates, setShowTemplates] = useState(false);
 
   const [simName, setSimName] = useState('Jamie Carter');
   const [simService, setSimService] = useState('Boiler repair');
@@ -445,6 +447,42 @@ export function WorkflowBuilderView({ businessId }: { businessId: number }) {
     for (const s of lastRun?.steps || []) map.set(s.nodeId, s);
     return map;
   }, [lastRun]);
+  const activeSaved = useMemo(() => workflows.find((w) => w.id === activeId) ?? null, [workflows, activeId]);
+  const isDirty = useMemo(() => {
+    if (!activeSaved) return false;
+    return (
+      draftName !== activeSaved.name ||
+      draftDesc !== activeSaved.description ||
+      draftEnabled !== activeSaved.enabled ||
+      draftZapierUrl !== (activeSaved.zapierUrl || '') ||
+      JSON.stringify(nodes) !== JSON.stringify(activeSaved.nodes) ||
+      JSON.stringify(edges) !== JSON.stringify(activeSaved.edges)
+    );
+  }, [activeSaved, draftName, draftDesc, draftEnabled, draftZapierUrl, nodes, edges]);
+
+  const autoLayout = () => {
+    if (nodes.length === 0) return;
+    const colOf = new Map<string, number>();
+    const triggers = nodes.filter((n) => categoryOf(n.type) === 'trigger');
+    const conds = nodes.filter((n) => categoryOf(n.type) === 'condition');
+    for (const n of triggers) colOf.set(n.id, 0);
+    for (const n of conds) colOf.set(n.id, 1);
+    for (const n of nodes) if (!colOf.has(n.id)) colOf.set(n.id, 2);
+    const cols: WorkflowNode[][] = [[], [], []];
+    for (const n of nodes) cols[colOf.get(n.id) ?? 2].push(n);
+    const nextPos = new Map<string, { x: number; y: number }>();
+    const colX = [40, 355, 675];
+    cols.forEach((group, ci) => {
+      const gap = 148;
+      const totalH = group.length * NODE_H + Math.max(0, group.length - 1) * (gap - NODE_H);
+      const startY = Math.max(30, Math.round((560 - totalH) / 2));
+      group.forEach((n, idx) => {
+        nextPos.set(n.id, { x: colX[ci], y: Math.min(560 - NODE_H - 16, startY + idx * gap) });
+      });
+    });
+    setNodes((prev) => prev.map((n) => ({ ...n, ...(nextPos.get(n.id) ?? {}) })));
+    setNotice('Nodes arranged cleanly.');
+  };
 
   const updateSelectedConfig = (key: string, value: string | number | boolean) => {
     if (!selectedNode) return;
@@ -475,6 +513,10 @@ export function WorkflowBuilderView({ businessId }: { businessId: number }) {
         </div>
         {activeId && (
           <div className="flex flex-wrap items-center gap-2">
+            {isDirty && <span className="wf-dirty-badge">Unsaved changes</span>}
+            <button type="button" className="wf-btn" onClick={autoLayout} title="Arrange nodes cleanly">
+              <LayoutGrid size={14} aria-hidden="true" /> Auto-Layout
+            </button>
             <button type="button" className="wf-btn" disabled={busy} onClick={runDryTest}>
               <Play size={14} aria-hidden="true" /> Test Run
             </button>
@@ -512,77 +554,88 @@ export function WorkflowBuilderView({ businessId }: { businessId: number }) {
         }}
         onSaveZapierUrl={async (workflowId, url) => {
           await apiJson<WorkflowRecord>(`${base}/${workflowId}`, 'PATCH', { zapierUrl: url });
+          setWorkflows((prev) => prev.map((w) => (w.id === workflowId ? { ...w, zapierUrl: url } : w)));
           if (workflowId === activeId) setDraftZapierUrl(url);
-          await loadAll(workflowId === activeId ? activeId : activeId);
           setNotice(url ? 'Zapier workflow link saved.' : 'Zapier workflow link cleared.');
         }}
       />
 
-      <div className="wf-layout">
-        {/* Left Sidebar: Saved Workflows & Starter Templates */}
-        <aside className="wf-panel">
-          <div className="wf-panel-head">
-            <h2>Workflows ({workflows.length})</h2>
-          </div>
-          <div className="space-y-1 p-2.5">
+      {/* Full-width Workflow Switcher Bar (frees ~260px horizontally for the canvas) */}
+      <div className="wf-panel wf-switcher">
+        <div className="wf-switcher-row">
+          <div className="wf-pill-list">
+            <span className="font-mono text-[10px] font-semibold uppercase tracking-widest text-[var(--muted)]">
+              Workflows ({workflows.length})
+            </span>
             {workflows.length === 0 ? (
-              <p className="px-2 py-3 text-xs text-[var(--muted)]">No workflows yet. Pick a starter template below.</p>
+              <span className="text-xs text-[var(--muted)]">None yet — pick a template.</span>
             ) : (
               workflows.map((wf) => (
                 <button
                   key={wf.id}
                   type="button"
                   onClick={() => selectWorkflow(wf)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium ${
-                    wf.id === activeId
-                      ? 'bg-[var(--brand-soft)] text-[var(--brand)]'
-                      : 'text-[var(--foreground)] hover:bg-[var(--card-elevated)]'
-                  }`}
+                  className={`wf-pill ${wf.id === activeId ? 'wf-pill-active' : ''}`}
                 >
                   <span className="truncate">{wf.name}</span>
-                  <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] ${wf.enabled ? 'bg-[var(--success-soft)] text-[var(--success)]' : 'bg-[var(--card-elevated)] text-[var(--muted)]'}`}>
+                  <span
+                    className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                      wf.enabled
+                        ? 'bg-[var(--success-soft)] text-[var(--success)]'
+                        : 'bg-[var(--card-elevated)] text-[var(--muted)]'
+                    }`}
+                  >
                     {wf.enabled ? 'On' : 'Draft'}
                   </span>
                 </button>
               ))
             )}
           </div>
-          <div className="border-t border-[var(--border)] p-2.5">
-            <p className="mb-2 px-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-              Starter Templates
-            </p>
-            <div className="space-y-1.5">
-              {TEMPLATES.map((tpl) => (
-                <button
-                  key={tpl.name}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void createFromTemplate(tpl)}
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-left hover:border-[var(--brand)]"
-                >
-                  <span className="flex items-center gap-1.5 text-xs font-semibold">
-                    <Plus size={12} className="text-[var(--brand)]" aria-hidden="true" />
-                    {tpl.name}
-                  </span>
-                  <span className="mt-0.5 block text-[11px] text-[var(--muted)]">{tpl.description}</span>
-                </button>
-              ))}
-            </div>
+          <button
+            type="button"
+            className="wf-btn"
+            onClick={() => setShowTemplates((v) => !v)}
+          >
+            <Plus size={13} aria-hidden="true" /> {showTemplates || workflows.length === 0 ? 'Hide Templates' : 'New from Template'}
+          </button>
+        </div>
+        {(showTemplates || workflows.length === 0) && (
+          <div className="wf-tpl-grid">
+            {TEMPLATES.map((tpl) => (
+              <button
+                key={tpl.name}
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  await createFromTemplate(tpl);
+                  setShowTemplates(false);
+                }}
+                className="wf-tpl-card"
+              >
+                <span className="flex items-center gap-1.5 text-xs font-semibold">
+                  <Plus size={12} className="shrink-0 text-[var(--brand)]" aria-hidden="true" />
+                  {tpl.name}
+                </span>
+                <span className="text-[11px] text-[var(--muted)]">{tpl.description}</span>
+              </button>
+            ))}
           </div>
-        </aside>
+        )}
+      </div>
 
-        {/* Center Canvas */}
+      <div className="wf-layout">
+        {/* Center Full-Width Canvas */}
         <div className="wf-panel">
-          <div className="wf-panel-head flex-wrap">
+          <div className="wf-panel-head">
             {activeId ? (
-              <div className="flex flex-1 flex-wrap items-center gap-2">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
                 <input
                   aria-label="Workflow name"
                   value={draftName}
                   onChange={(e) => setDraftName(e.target.value)}
-                  className="wf-field max-w-[240px] font-semibold"
+                  className="wf-field max-w-[260px] font-semibold"
                 />
-                <label className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--muted)]">
+                <label className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-[var(--muted)]">
                   <input
                     type="checkbox"
                     checked={draftEnabled}
@@ -596,10 +649,10 @@ export function WorkflowBuilderView({ businessId }: { businessId: number }) {
               <h2>Canvas</h2>
             )}
             {activeId && (
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <select
                   aria-label="Step type to add"
-                  className="wf-field !h-9 w-auto"
+                  className="wf-field w-auto max-w-[230px]"
                   value={addType}
                   onChange={(e) => setAddType(e.target.value as NodeType)}
                 >
@@ -610,7 +663,7 @@ export function WorkflowBuilderView({ businessId }: { businessId: number }) {
                   ))}
                 </select>
                 <button type="button" className="wf-btn" onClick={addNode}>
-                  <Plus size={14} aria-hidden="true" /> Add
+                  <Plus size={14} aria-hidden="true" /> Add Step
                 </button>
               </div>
             )}
@@ -632,7 +685,7 @@ export function WorkflowBuilderView({ businessId }: { businessId: number }) {
               <GitBranch size={32} className="text-[var(--brand)]" aria-hidden="true" />
               <h2 className="text-lg font-semibold">Build your first automation flow</h2>
               <p className="max-w-sm text-sm text-[var(--muted)]">
-                Choose a starter template on the left to load a working multi-step graph you can drag, customize, and test-run safely.
+                Choose a starter template above to load a working multi-step graph you can drag, customize, and test-run safely.
               </p>
               <button type="button" className="wf-btn wf-btn-primary" disabled={busy} onClick={() => void createFromTemplate(TEMPLATES[0])}>
                 <Plus size={14} aria-hidden="true" /> Start with Missed Call Triage
@@ -643,12 +696,16 @@ export function WorkflowBuilderView({ businessId }: { businessId: number }) {
               className="wf-canvas-wrap"
               onPointerMove={onCanvasPointerMove}
               onPointerUp={onCanvasPointerUp}
+              onPointerCancel={onCanvasPointerUp}
             >
               <div ref={canvasRef} className="wf-canvas">
-                <svg className="wf-edges" aria-hidden="true">
+                <svg className="wf-edges" viewBox="0 0 960 560" width="960" height="560" aria-hidden="true">
                   <defs>
                     <marker id="wf-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                       <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--brand)" />
+                    </marker>
+                    <marker id="wf-arrow-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)" />
                     </marker>
                   </defs>
                   {edges.map((edge) => {
@@ -656,27 +713,31 @@ export function WorkflowBuilderView({ businessId }: { businessId: number }) {
                     const to = nodes.find((n) => n.id === edge.to);
                     if (!from || !to) return null;
                     const x1 = from.x + NODE_W;
-                    const y1 = from.y + NODE_H / 2;
+                    const y1 = from.y + 57;
                     const x2 = to.x;
-                    const y2 = to.y + NODE_H / 2;
-                    const dx = Math.max(48, Math.abs(x2 - x1) * 0.45);
+                    const y2 = to.y + 57;
+                    const dx = Math.max(52, Math.abs(x2 - x1) * 0.45);
                     const path = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
                     const midX = (x1 + x2) / 2;
-                    const midY = (y1 + y2) / 2 - 6;
+                    const midY = (y1 + y2) / 2;
+                    const isFalse = edge.branch === 'false';
                     return (
                       <g key={edge.id}>
                         <path
                           d={path}
                           fill="none"
-                          stroke={edge.branch === 'false' ? 'var(--muted)' : 'var(--brand)'}
+                          stroke={isFalse ? 'var(--muted)' : 'var(--brand)'}
                           strokeWidth="2"
-                          strokeDasharray={edge.branch === 'false' ? '5 4' : undefined}
-                          markerEnd="url(#wf-arrow)"
+                          strokeDasharray={isFalse ? '5 4' : undefined}
+                          markerEnd={isFalse ? 'url(#wf-arrow-muted)' : 'url(#wf-arrow)'}
                         />
                         {edge.branch && (
-                          <text x={midX} y={midY} textAnchor="middle" fontSize="10" fontWeight="700" fill="var(--foreground)">
-                            {edge.branch.toUpperCase()}
-                          </text>
+                          <g transform={`translate(${midX}, ${midY})`}>
+                            <rect x="-22" y="-9" width="44" height="18" rx="9" fill="var(--surface)" stroke={isFalse ? 'var(--border-strong)' : 'var(--brand)'} strokeWidth="1" />
+                            <text y="3.5" textAnchor="middle" fontSize="9.5" fontWeight="700" fill={isFalse ? 'var(--muted)' : 'var(--brand)'}>
+                              {edge.branch.toUpperCase()}
+                            </text>
+                          </g>
                         )}
                       </g>
                     );
@@ -690,9 +751,10 @@ export function WorkflowBuilderView({ businessId }: { businessId: number }) {
                   return (
                     <div
                       key={node.id}
-                      role="button"
                       tabIndex={0}
+                      aria-label={`${cat} step: ${node.label}`}
                       onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) return;
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
                           if (linkingFrom) completeLink(node.id);
@@ -705,19 +767,23 @@ export function WorkflowBuilderView({ businessId }: { businessId: number }) {
                         linkingFrom && linkingFrom.id !== node.id ? 'wf-node-linking' : ''
                       } ${trace ? `wf-node-trace-${trace.status}` : ''}`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="wf-node-badge">
-                          <NodeIcon type={node.type} />
-                          {cat}
-                        </span>
-                        {trace && <span className={`wf-trace-chip wf-trace-${trace.status}`}>{trace.status}</span>}
+                      {cat !== 'trigger' && <span className="wf-port wf-port-in" aria-hidden="true" />}
+                      <span className="wf-port wf-port-out" aria-hidden="true" />
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="wf-node-badge">
+                            <NodeIcon type={node.type} />
+                            {cat}
+                          </span>
+                          {trace && <span className={`wf-trace-chip wf-trace-${trace.status}`}>{trace.status}</span>}
+                        </div>
+                        <p className="wf-node-title">{node.label}</p>
+                        <p className="wf-node-meta">
+                          {node.type === 'condition'
+                            ? `${String(node.config.field || '')} ${String(node.config.operator || '')} ${String(node.config.value ?? '')}`
+                            : node.type.replaceAll('_', ' ')}
+                        </p>
                       </div>
-                      <p className="wf-node-title">{node.label}</p>
-                      <p className="wf-node-meta">
-                        {node.type === 'condition'
-                          ? `${String(node.config.field || '')} ${String(node.config.operator || '')} ${String(node.config.value ?? '')}`
-                          : node.type.replaceAll('_', ' ')}
-                      </p>
                       <div className="wf-node-actions">
                         {cat === 'condition' ? (
                           <div className="flex gap-1">

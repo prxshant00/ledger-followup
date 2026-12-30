@@ -27,7 +27,38 @@ interface MiniWorkflow {
 }
 
 function orderNodes(wf: MiniWorkflow): MiniNode[] {
-  return [...wf.nodes].sort((a, b) => a.x - b.x || a.y - b.y);
+  const byId = new Map(wf.nodes.map((n) => [n.id, n]));
+  const incoming = new Map<string, number>();
+  const outgoing = new Map<string, string[]>();
+  for (const n of wf.nodes) {
+    incoming.set(n.id, 0);
+    outgoing.set(n.id, []);
+  }
+  for (const e of wf.edges) {
+    if (!byId.has(e.from) || !byId.has(e.to)) continue;
+    incoming.set(e.to, (incoming.get(e.to) ?? 0) + 1);
+    outgoing.get(e.from)?.push(e.to);
+  }
+  const roots = wf.nodes
+    .filter((n) => (incoming.get(n.id) ?? 0) === 0)
+    .sort((a, b) => a.x - b.x || a.y - b.y);
+  const visited = new Set<string>();
+  const ordered: MiniNode[] = [];
+  const queue = [...roots];
+  while (queue.length > 0) {
+    const curr = queue.shift()!;
+    if (visited.has(curr.id)) continue;
+    visited.add(curr.id);
+    ordered.push(curr);
+    for (const nextId of outgoing.get(curr.id) ?? []) {
+      const next = byId.get(nextId);
+      if (next && !visited.has(next.id)) queue.push(next);
+    }
+  }
+  for (const n of [...wf.nodes].sort((a, b) => a.x - b.x || a.y - b.y)) {
+    if (!visited.has(n.id)) ordered.push(n);
+  }
+  return ordered;
 }
 
 export function ClientVisualMap({
@@ -133,11 +164,11 @@ export function ClientVisualMap({
               >
                 {/* Header */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Workflow size={15} className="text-[var(--brand)]" aria-hidden="true" />
-                    <span className="text-sm font-semibold">{wf.name}</span>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Workflow size={15} className="shrink-0 text-[var(--brand)]" aria-hidden="true" />
+                    <span className="truncate text-sm font-semibold">{wf.name}</span>
                     <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                         wf.enabled
                           ? 'bg-[var(--success-soft)] text-[var(--success)]'
                           : 'bg-[var(--card)] text-[var(--muted)]'
