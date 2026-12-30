@@ -39,6 +39,7 @@ import type { AppDatabase } from './db.js';
 import { logQuoteEvent, createAlert } from './db.js';
 import { isValidEmail, isValidDateYYYYMMDD, buildDedupKey, normalizeEmail } from './csv.js';
 import { digest, randomToken, iso, initPilot, limit, encryptSecret, liveReady, verifyResend, emitPilotEvent, stopContact, recordReply, runPilotScheduler, flushPilotEvents } from './pilot-core.js';
+import { isPersonSuppressed } from './scheduler.js';
 
 type RawRequest = Request & {rawBody?:string; businessId?:number};
 const same = (a:string,b:string) => crypto.timingSafeEqual(Buffer.from(digest(a)),Buffer.from(digest(b)));
@@ -324,9 +325,35 @@ export function installPilot(app:Express,db:AppDatabase) {
   app.post('/api/pilot/businesses/:id/leads/:leadId/suggest',async (req,res)=>{
     const b=Number(req.params.id);
     if (!validId(req.params.id) || !validId(req.params.leadId) || !businessExists(db,b)) return fail(res,404,'Enquiry not found.');
-    if (req.body?.shareDetails!==true) return fail(res,400,'Confirm sharing service and enquiry notes with OpenAI.');
+    if (req.body?.shareDetails!==true) return fail(res,400,'Confirm sharing service and enquiry notes.');
     if (!limit(db,'ai:'+b,10,60)) return fail(res,429,'AI request limit exceeded.');
     const result=await suggestEnquiry(db,b,Number(req.params.leadId));return res.status(result.status).json(result.body);
+  });
+  app.post('/api/pilot/businesses/:id/leads/:leadId/queue-draft',(req,res)=>{
+    const b=Number(req.params.id), leadId=Number(req.params.leadId);
+    if (!validId(req.params.id) || !validId(req.params.leadId) || !businessExists(db,b)) return fail(res,404,'Enquiry not found.');
+    const subject=typeof req.body?.subject==='string'?req.body.subject.trim():'';
+    const body=typeof req.body?.body==='string'?req.body.body.trim():'';
+    if (!subject || subject.length>200 || !body || body.length>5000) return fail(res,400,'A draft subject (max 200 chars) and body (max 5,000 chars) are required.');
+    return adminLeadWrite(res,()=>{
+      const row=db.prepare('SELECT id,email,consent,status,service FROM quotes WHERE business_id=? AND id=?').get(b,leadId) as {id:number;email:string|null;consent:number;status:string;service:string}|undefined;
+      if (!row) return {status:404,body:{error:'Enquiry not found.'}};
+      if (row.status!=='open') return {status:400,body:{error:'Only open enquiries can queue a reply draft.'}};
+      if (!row.email || !isValidEmail(row.email)) return {status:400,body:{error:'Add a valid email address and save the enquiry first.'}};
+      if (!row.consent) return {status:400,body:{error:'Record email follow-up consent and save the enquiry first.'}};
+      if (isPersonSuppressed(db,b,row.email,null)) return {status:400,body:{error:'This email address is opted out or suppressed.'}};
+      const settings=db.prepare('SELECT live FROM pilot_settings WHERE business_id=?').get(b) as {live:number}|undefined;
+      const isLive=Boolean(settings?.live && liveReady());
+      const state=isLive?'awaiting_approval':'simulated';
+      const maxRow=db.prepare('SELECT COALESCE(MAX(step),99) AS m FROM pilot_deliveries WHERE business_id=? AND quote_id=?').get(b,leadId) as {m:number};
+      const step=Math.max(100,Number(maxRow?.m||99)+1);
+      const now=iso();
+      const payload={to:row.email,subject,body};
+      const ins=db.prepare('INSERT INTO pilot_deliveries(business_id,quote_id,step,state,token,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)')
+        .run(b,leadId,step,state,randomToken(),JSON.stringify(payload),now,now);
+      logQuoteEvent(db,b,leadId,'queued_draft',isLive?'AI reply draft queued in Approvals for review':'AI reply draft queued as test preview in Approvals',now);
+      return {status:201,body:{id:Number(ins.lastInsertRowid),state,step}};
+    });
   });
   app.post('/api/pilot/businesses/:id/leads/:leadId/:action',(req,res)=>{
     const b=Number(req.params.id); if (!validId(req.params.id) || !validId(req.params.leadId) || !businessExists(db,b) || (typeof req.params.action!=='string' || !['reply','opt-out','note'].includes(req.params.action))) return fail(res,404,'Enquiry action not found.');

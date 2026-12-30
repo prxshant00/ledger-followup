@@ -33,7 +33,8 @@ function LeadEditor({lead,businessId,onClose,onSaved}:{lead:Lead|null;businessId
   const [aiAvailable,setAiAvailable]=useState(false);
   const [aiModel,setAiModel]=useState('');
   useEffect(()=>{let active=true;call('/api/pilot/businesses/'+businessId).then(s=>{if(active){setAiAvailable(!!s.aiConfigured);setAiModel(String(s.aiModel||''));}}).catch(()=>{});return ()=>{active=false;};},[businessId]);
-  const [ai,setAi]=useState<{category:string;summary:string;draft:string}|null>(null);
+  const [ai,setAi]=useState<{category:string;urgency?:string;summary:string;followUpQuestions?:string[];draft:string}|null>(null);
+  const [aiNotice,setAiNotice]=useState('');
   const [timeline,setTimeline]=useState<Array<{id:number;summary:string;createdAt:string}>|null>(null);
   useEffect(()=>{
     if(!lead) return;
@@ -65,9 +66,22 @@ function LeadEditor({lead,businessId,onClose,onSaved}:{lead:Lead|null;businessId
       ? 'Generate a free local triage summary and reply draft? No data leaves your server and there are no API charges.'
       : `Send the PII-redacted service and enquiry notes to ${aiModel || 'the configured AI model'} for a suggested summary and draft? API usage may incur charges.`;
     if(!window.confirm(promptText)) return;
-    setBusy(true);setError('');
+    setBusy(true);setError('');setAiNotice('');
     try {setAi(await call(base+'/'+lead.id+'/suggest','POST',{shareDetails:true}));}
     catch(e){setError(e instanceof Error?e.message:'AI assistance unavailable.');}finally{setBusy(false);}
+  }
+  async function queueDraft() {
+    if(!lead || !ai) return;
+    setBusy(true);setError('');setAiNotice('');
+    try {
+      const subject = `Re: Your ${lead.service} enquiry`;
+      const res = await call(base+'/'+lead.id+'/queue-draft','POST',{subject,body:ai.draft});
+      setAiNotice(res.state==='simulated'
+        ?'Queued in Approvals as a test preview (no real email will send in Test mode).'
+        :'Queued in Approvals — open the Approvals tab to review and send.');
+      const t = await call(base+'/'+lead.id+'/timeline').catch(()=>[]);
+      setTimeline(t);
+    } catch(e){setError(e instanceof Error?e.message:'Could not queue draft.');}finally{setBusy(false);}
   }
   async function action(kind:'reply'|'opt-out'|'note') {
     if(!lead) return;
@@ -90,7 +104,7 @@ function LeadEditor({lead,businessId,onClose,onSaved}:{lead:Lead|null;businessId
           {lead&&<><label>Pipeline stage<select className={field} value={form.stage} onChange={e=>change('stage',e.target.value as Stage)}>{Object.entries(stages).filter(([k])=>!lead.converted||['quoted','won','lost'].includes(k)).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
           <label>Assigned to<input className={field} maxLength={254} placeholder="Team member" value={form.owner} onChange={e=>change('owner',e.target.value)}/></label></>}
           {lead && form.stage==='quoted' && !lead.converted && <label>Quote value (£)<input className={field} type="number" min="0" max="100000000" step="0.01" required value={form.quoteValue} onChange={e=>change('quoteValue',e.target.value)}/></label>}
-          <label className="lead-span">Follow-up due<input className={field} type="datetime-local" value={form.dueAt} onChange={e=>change('dueAt',e.target.value)}/><small>Emails require consent and human approval. Phone-only enquiries need a manual callback.</small></label>
+          <label className="lead-span">Follow-up due<input className={field} type="datetime-local" value={form.dueAt} onChange={e=>change('dueAt',e.target.value)}/><small>Emails require consent and human approval. Or use Generate suggestion → Send draft to Approvals below to queue a reply right away.</small></label>
           <label className="lead-span">Enquiry notes<textarea className={field} rows={3} maxLength={10000} value={form.details} onChange={e=>change('details',e.target.value)}/></label>
         </div>
         <div className="lead-checks"><label><input type="checkbox" checked={form.consent} onChange={e=>change('consent',e.target.checked)}/> Email follow-up permitted</label><label><input type="checkbox" checked={form.hot} onChange={e=>change('hot',e.target.checked)}/> Priority enquiry</label></div>
@@ -98,9 +112,40 @@ function LeadEditor({lead,businessId,onClose,onSaved}:{lead:Lead|null;businessId
         <div className="lead-dialog-actions"><button type="button" className="lead-secondary" onClick={onClose}>Cancel</button><button className="lead-primary" disabled={busy}><Check size={16}/>{busy?'Saving…':'Save enquiry'}</button></div>
       </form>
       {lead&&<section className="lead-record-actions"><h3>Optional enquiry assistance</h3>
-        <p className="lead-help">{aiAvailable?'Generate a suggested category, summary and response for review. No email is sent.':'AI assistance is disabled. Configure OpenAI on the server to enable it.'}</p>
-        <button type="button" className="lead-secondary" disabled={busy||!aiAvailable} onClick={suggest}>Generate suggestion</button>
-        {ai&&<div className="lead-ai-result"><strong>{ai.category}</strong><p>{ai.summary}</p><p className="lead-draft">{ai.draft}</p><button type="button" className="lead-secondary" onClick={()=>{setNote('Suggested draft: '+ai.draft.slice(0,980));setAi(null);}}>Use as internal note</button></div>}
+        <p className="lead-help">{aiAvailable?`Generate a suggested category, summary, follow-up questions and reply draft (${aiModel||'AI'}). Nothing sends automatically.`:'AI assistance is disabled. Configure an AI provider on the server to enable it.'}</p>
+        <div><button type="button" className="lead-secondary" disabled={busy||!aiAvailable} onClick={suggest}>{busy&&!ai?'Generating…':'Generate suggestion'}</button></div>
+        {aiNotice&&<div role="status" className="lead-ai-status">{aiNotice}</div>}
+        {ai&&<div className="lead-ai-result">
+          <div className="lead-ai-head">
+            <strong>{ai.category}</strong>
+            {ai.urgency&&<span className={`lead-urgency lead-urgency-${ai.urgency}`}>{ai.urgency}</span>}
+          </div>
+          <p className="lead-ai-summary">{ai.summary}</p>
+          {ai.followUpQuestions&&ai.followUpQuestions.length>0&&<ul className="lead-ai-questions">{ai.followUpQuestions.map((q,i)=><li key={i}>{q}</li>)}</ul>}
+          <div className="lead-draft-wrap">
+            <span className="lead-draft-label">Suggested reply draft</span>
+            <p className="lead-draft">{ai.draft}</p>
+          </div>
+          <div className="lead-action-row">
+            <button
+              type="button"
+              className="lead-primary"
+              disabled={busy||!lead.email||!lead.consent}
+              title={!lead.email||!lead.consent?'Save a valid email and tick Email follow-up permitted first':undefined}
+              onClick={queueDraft}
+            >
+              <Check size={15}/>Send draft to Approvals
+            </button>
+            <button
+              type="button"
+              className="lead-secondary"
+              onClick={()=>{setNote('Suggested draft: '+ai.draft.slice(0,980));setAiNotice('Draft copied to the internal note box below — click Save note to record it.');}}
+            >
+              Copy to internal note
+            </button>
+          </div>
+          {(!lead.email||!lead.consent)&&<small className="lead-help">Save a valid email address and check &ldquo;Email follow-up permitted&rdquo; above to queue this draft in Approvals.</small>}
+        </div>}
       </section>}
       {lead&&<section className="lead-record-actions"><h3>Activity timeline</h3>
         <div className="lead-timeline">{timeline===null?<p>Loading activity…</p>:timeline.length?timeline.map(t=><div key={t.id}><span className="lead-timeline-dot"/><div><strong>{t.summary}</strong><small>{dateLabel(t.createdAt)}</small></div></div>):<p>No activity available.</p>}</div>
