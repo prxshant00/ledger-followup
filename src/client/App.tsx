@@ -79,6 +79,7 @@ export function App() {
   const [outbox, setOutbox] = useState<OutboxMessage[]>([]);
   const [suppressions, setSuppressions] = useState<SuppressionItem[]>([]);
   const [report, setReport] = useState<MonthlyReport | null>(null);
+  const [approvalCount, setApprovalCount] = useState(0);
   const [selectedMonth, setSelectedMonth] = useState<string>(() => new Date().toISOString().slice(0, 7));
 
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -121,6 +122,10 @@ export function App() {
       setSuppressions(supp);
       setReport(rep);
       setOverview(ov);
+      fetch(`/api/pilot/businesses/${bizId}/approvals`)
+        .then((r) => (r.ok ? r.json() : []))
+        .then((list) => setApprovalCount(Array.isArray(list) ? list.length : 0))
+        .catch(() => setApprovalCount(0));
     },
     [selectedMonth]
   );
@@ -138,6 +143,7 @@ export function App() {
       setOutbox([]);
       setSuppressions([]);
       setReport(null);
+      setApprovalCount(0);
     }
   }, [selectedBusinessId, refreshBusinessData]);
 
@@ -335,7 +341,16 @@ export function App() {
                   }`}
                 >
                   <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{item.label}</span>
+                  <span className="flex-1 truncate">{item.label}</span>
+                  {item.id === 'autoreply' && approvalCount > 0 && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                        active ? 'bg-white/20 text-white' : 'bg-[var(--brand-soft)] text-[var(--brand)]'
+                      }`}
+                    >
+                      {approvalCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -348,8 +363,8 @@ export function App() {
 
         {/* Main Scrolling Content */}
         <div className="flex min-w-0 flex-1 flex-col pb-20 lg:pb-0">
-          <header className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--surface)] px-5 py-3 lg:px-8">
-            <span className="text-sm font-medium text-[var(--muted)]">{selectedBusiness ? selectedBusiness.name + ' / ' + currentTabLabel : currentTabLabel}</span>
+          <header className="hidden items-center justify-between border-b border-[var(--border)] bg-[var(--surface)] px-5 py-3 lg:flex lg:px-8">
+            <span className="text-sm font-medium text-[var(--muted)]">{showAllBusinesses ? 'All Businesses' : selectedBusiness ? selectedBusiness.name + ' / ' + currentTabLabel : currentTabLabel}</span>
             <PilotLogout />
           </header>
 
@@ -506,7 +521,7 @@ export function App() {
                       {[
                         { id: 'zapier', label: 'Zapier Studio' },
                         { id: 'builder', label: 'Visual Workflows' },
-                        { id: 'api', label: 'API & Webhooks' },
+                        { id: 'api', label: 'API & Events' },
                       ].map((sub) => (
                         <button
                           key={sub.id}
@@ -613,7 +628,14 @@ export function App() {
                 active ? 'text-[var(--brand)]' : 'text-[var(--muted)]'
               }`}
             >
-              <Icon className="h-5 w-5" aria-hidden="true" />
+              <span className="relative">
+                <Icon className="h-5 w-5" aria-hidden="true" />
+                {item.id === 'autoreply' && approvalCount > 0 && (
+                  <span className="absolute -top-1 -right-2 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--brand)] px-1 text-[9px] font-bold text-white">
+                    {approvalCount > 9 ? '9+' : approvalCount}
+                  </span>
+                )}
+              </span>
               <span className="truncate">{NAV_META[item.id].short}</span>
             </button>
           );

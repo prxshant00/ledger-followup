@@ -133,10 +133,16 @@ export function PilotPanel({businessId,section}:{businessId:number;section:'appr
     {section==='approvals' && <>
       <p className="text-sm text-[var(--muted)]">Review each message before it can be sent. The scheduler checks due messages automatically.</p>
       {!approvals.length && <p className="rounded-lg bg-[var(--card-elevated)] p-4 text-sm">No messages awaiting approval.</p>}
-      {approvals.map(a=><article key={a.id} className="space-y-2 rounded-xl border border-[var(--border)] p-4">
-        <p className="text-xs text-[var(--muted)]">Quote #{a.quoteId} · {a.payload.to}</p>
-        <h3 className="font-semibold">{a.payload.subject}</h3><p className="whitespace-pre-wrap text-sm">{a.payload.body}</p>
-        {a.state==='simulated' ? <p className="text-xs text-[var(--muted)]">Test preview · no email will be sent.</p> : <div className="flex gap-2">{[true,false].map(approve=><button key={String(approve)} className={button} onClick={()=>void action(async()=>{await call(base+'/approvals/'+a.id,{approve});setNotice(approve?'Approved for the scheduler.':'Message blocked.');})}>{approve?'Approve':'Block'}</button>)}</div>}
+      {approvals.map(a=><article key={a.id} className="space-y-2.5 rounded-xl border border-[var(--border)] bg-[var(--card-elevated)] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-medium text-[var(--muted)]">Enquiry #{a.quoteId} · <span className="text-[var(--foreground)]">{a.payload.to}</span></p>
+          <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${a.state==='simulated'?'bg-[var(--warning-soft)] text-[var(--warning)]':'bg-[var(--brand-soft)] text-[var(--brand)]'}`}>
+            {a.state==='simulated'?'Test preview':'Awaiting approval'}
+          </span>
+        </div>
+        <h3 className="text-sm font-semibold">{a.payload.subject}</h3>
+        <p className="whitespace-pre-wrap rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 text-sm leading-relaxed">{a.payload.body}</p>
+        {a.state==='simulated' ? <p className="text-xs text-[var(--muted)]">Test preview · no email will be sent while in Test mode.</p> : <div className="flex flex-wrap gap-2">{[true,false].map(approve=><button key={String(approve)} className={approve?'rounded-lg bg-[var(--brand)] px-3.5 py-2 text-sm font-semibold text-white hover:bg-[var(--brand-hover)]':button} onClick={()=>void action(async()=>{await call(base+'/approvals/'+a.id,{approve});setNotice(approve?'Approved for the scheduler.':'Message blocked.');})}>{approve?'Approve & Queue':'Block'}</button>)}</div>}
       </article>)}
       <button className={button} onClick={()=>void action(async()=>{await call('/api/pilot/run',{});setNotice('Scheduler checked.');})}>Check due messages</button>
     </>}
