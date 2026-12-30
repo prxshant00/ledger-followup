@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import nodemailer from 'nodemailer';
 import { postSignedWebhook } from './webhook-transport.js';
 import { initMonitor, queueOperationalAlert } from './pilot-monitor.js';
 import type { AppDatabase } from './db.js';
@@ -114,8 +115,60 @@ export function recordReply(db: AppDatabase, businessId: number, quoteId: number
   createAlert(db,businessId,quoteId,'reply_received','Customer replied','Follow-ups have been stopped for this quote.',now);
   emitPilotEvent(db,businessId,'reply',{quoteId});
 }
+export function resendConfigured() {
+  return Boolean(process.env.RESEND_API_KEY && process.env.RESEND_FROM && process.env.RESEND_WEBHOOK_SECRET?.startsWith('whsec_') && Buffer.from((process.env.RESEND_WEBHOOK_SECRET || '').slice(6),'base64').length>=16 && /^[a-z0-9.-]+$/i.test(process.env.LEDGER_REPLY_DOMAIN || ''));
+}
+export function smtpConfigured() {
+  return Boolean(process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim());
+}
+export function emailProviderName(): 'resend' | 'smtp' | '' {
+  if (resendConfigured()) return 'resend';
+  if (smtpConfigured()) return 'smtp';
+  return '';
+}
 export function liveReady() {
-  return process.env.LEDGER_ALLOW_LIVE === '1' && Boolean(process.env.RESEND_API_KEY && process.env.RESEND_FROM && process.env.RESEND_WEBHOOK_SECRET?.startsWith('whsec_') && Buffer.from((process.env.RESEND_WEBHOOK_SECRET || '').slice(6),'base64').length>=16 && /^[a-z0-9.-]+$/i.test(process.env.LEDGER_REPLY_DOMAIN || '') && process.env.LEDGER_PUBLIC_URL?.startsWith('https://') && (process.env.LEDGER_ADMIN_PASSWORD || '').length>=12 && Buffer.from(process.env.LEDGER_MASTER_KEY || '','base64').length===32);
+  return process.env.LEDGER_ALLOW_LIVE === '1' && Boolean((resendConfigured() || smtpConfigured()) && process.env.LEDGER_PUBLIC_URL?.startsWith('https://') && (process.env.LEDGER_ADMIN_PASSWORD || '').length>=12 && Buffer.from(process.env.LEDGER_MASTER_KEY || '','base64').length===32);
+}
+async function sendViaConfiguredProvider(
+  opts: { to: string; subject: string; text: string; token: string; unsubscribe: string },
+  send: typeof fetch
+): Promise<{ id: string; provider: 'resend' | 'smtp'; from: string }> {
+  if (resendConfigured()) {
+    const response = await send('https://api.resend.com/emails',{
+      method:'POST',
+      headers:{Authorization:'Bearer ' + process.env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':'ledger-' + opts.token},
+      body:JSON.stringify({from:process.env.RESEND_FROM,to:[opts.to],subject:opts.subject,text:opts.text,reply_to:'reply+' + opts.token + '@' + process.env.LEDGER_REPLY_DOMAIN,headers:{'List-Unsubscribe':'<' + opts.unsubscribe + '>','List-Unsubscribe-Post':'List-Unsubscribe=One-Click'}}),
+      signal:AbortSignal.timeout(15000)
+    });
+    const data = await response.json() as any;
+    if (!response.ok || !data.id) throw new Error('Resend HTTP ' + response.status);
+    return { id: String(data.id), provider: 'resend', from: process.env.RESEND_FROM! };
+  }
+  const host = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
+  const port = Number(process.env.SMTP_PORT || 465);
+  const user = (process.env.SMTP_USER || '').trim();
+  const pass = (process.env.SMTP_PASS || '').trim();
+  const from = (process.env.SMTP_FROM || user).trim();
+  const transport = nodemailer.createTransport({
+    host,
+    port,
+    secure: port === 465,
+    auth: { user, pass },
+    connectionTimeout: 12000,
+    socketTimeout: 15000,
+  });
+  const info = await transport.sendMail({
+    from,
+    to: opts.to,
+    subject: opts.subject,
+    text: opts.text,
+    headers: {
+      'List-Unsubscribe': `<${opts.unsubscribe}>`,
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    },
+  });
+  if (!info.messageId) throw new Error('SMTP send returned no messageId');
+  return { id: String(info.messageId), provider: 'smtp', from };
 }
 export function verifyResend(raw: string, headers: Record<string,unknown>, secret: string, now = Date.now()) {
   const id = String(headers['svix-id'] || '');
@@ -212,18 +265,16 @@ async function runPilotSchedulerUnlocked(db: AppDatabase, businessId?: number, s
       const unsubscribe = base + '/unsubscribe/' + d.token;
       const text = p.body + '\n\nUnsubscribe: ' + unsubscribe;
       try {
-        const response = await send('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer ' + process.env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':'ledger-' + d.token},body:JSON.stringify({from:process.env.RESEND_FROM,to:[p.to],subject:p.subject,text,reply_to:'reply+' + d.token + '@' + process.env.LEDGER_REPLY_DOMAIN,headers:{'List-Unsubscribe':'<' + unsubscribe + '>','List-Unsubscribe-Post':'List-Unsubscribe=One-Click'}}),signal:AbortSignal.timeout(15000)});
-        const data = await response.json() as any;
-        if (!response.ok || !data.id) throw new Error('Resend HTTP ' + response.status);
+        const sent = await sendViaConfiguredProvider({ to: p.to, subject: p.subject, text, token: d.token, unsubscribe }, send);
         const at = iso();
         db.exec('BEGIN IMMEDIATE');
         try {
-          db.prepare("UPDATE pilot_deliveries SET state='accepted',provider_id=?,updated_at=? WHERE id=?").run(data.id,at,d.id);
-          db.prepare("INSERT OR IGNORE INTO outbox_messages(business_id,quote_id,step_number,delivery_mode,channel,recipient,subject,body,status,attempt_count,sent_at,created_at,updated_at) VALUES (?,?,?,'resend','email',?,?,?,'sent',1,?,?,?)").run(b.id,q.id,n,p.to,p.subject,text,at,at,at);
+          db.prepare("UPDATE pilot_deliveries SET state='accepted',provider_id=?,updated_at=? WHERE id=?").run(sent.id,at,d.id);
+          db.prepare("INSERT OR IGNORE INTO outbox_messages(business_id,quote_id,step_number,delivery_mode,channel,recipient,subject,body,status,attempt_count,sent_at,created_at,updated_at) VALUES (?,?,?,?,'email',?,?,?,'sent',1,?,?,?)").run(b.id,q.id,n,sent.provider,p.to,p.subject,text,at,at,at);
           db.prepare('UPDATE quotes SET last_sent_at=?,last_sent_step=?,updated_at=? WHERE business_id=? AND id=?').run(at,n,at,b.id,q.id);
           if (isLead) db.prepare("UPDATE pilot_leads SET due_at=NULL,stage=CASE WHEN stage='new' THEN 'contacted' ELSE stage END,updated_at=? WHERE business_id=? AND quote_id=? AND due_at=?").run(at,b.id,q.id,qr.lead_due_at);
-          db.prepare("INSERT INTO conversation_messages(business_id,quote_id,direction,channel,sender,recipient,subject,body,delivery_mode,status,created_at) VALUES (?,?,'outbound_followup','email',?,?,?,?,'resend','sent',?)").run(b.id,q.id,process.env.RESEND_FROM!,p.to,p.subject,text,at);
-          logQuoteEvent(db,b.id,q.id,'followup_sent','Follow-up accepted by Resend',at);
+          db.prepare("INSERT INTO conversation_messages(business_id,quote_id,direction,channel,sender,recipient,subject,body,delivery_mode,status,created_at) VALUES (?,?,'outbound_followup','email',?,?,?,?,'" + sent.provider + "','sent',?)").run(b.id,q.id,sent.from,p.to,p.subject,text,at);
+          logQuoteEvent(db,b.id,q.id,'followup_sent','Follow-up accepted by ' + (sent.provider === 'smtp' ? 'SMTP relay' : 'Resend'),at);
           db.exec('COMMIT');
         } catch (e) { db.exec('ROLLBACK'); throw e; }
         result.sent++; sentToday++;
@@ -237,6 +288,49 @@ async function runPilotSchedulerUnlocked(db: AppDatabase, businessId?: number, s
           queueOperationalAlert(db,'email delivery failed',String(d.id));
           createAlert(db,b.id,q.id,'send_failed','Email needs attention',error,iso());
         } else result.retried++;
+      }
+    }
+    // Dispatch approved manual / AI-drafted replies (step >= 100)
+    if (live) {
+      const manualDrafts = db.prepare("SELECT d.*, q.email AS q_email, q.consent AS q_consent, q.status AS q_status FROM pilot_deliveries d JOIN quotes q ON q.id=d.quote_id AND q.business_id=d.business_id WHERE d.business_id=? AND d.step>=100 AND d.state IN ('approved','retry') AND (d.next_at IS NULL OR d.next_at<=?) ORDER BY d.id LIMIT 20").all(b.id,iso()) as any[];
+      for (const d of manualDrafts) {
+        if (sentToday >= b.dailyCap) break;
+        const p = JSON.parse(d.payload);
+        if (d.q_status !== 'open' || !d.q_consent || !d.q_email || isPersonSuppressed(db,b.id,d.q_email,null) || String(p.to).toLowerCase() !== String(d.q_email).toLowerCase()) {
+          db.prepare("UPDATE pilot_deliveries SET state='blocked',error='Consent, status, or recipient changed',updated_at=? WHERE id=?").run(iso(),d.id);
+          result.blocked++;
+          continue;
+        }
+        const claimed = db.prepare("UPDATE pilot_deliveries SET state='sending',attempts=attempts+1,first_attempt=COALESCE(first_attempt,?),updated_at=? WHERE id=? AND state IN ('approved','retry')").run(iso(),iso(),d.id);
+        if (!claimed.changes) continue;
+        const base = process.env.LEDGER_PUBLIC_URL!.replace(/\/$/,'');
+        const unsubscribe = base + '/unsubscribe/' + d.token;
+        const text = p.body + '\n\nUnsubscribe: ' + unsubscribe;
+        try {
+          const sent = await sendViaConfiguredProvider({ to: p.to, subject: p.subject, text, token: d.token, unsubscribe }, send);
+          const at = iso();
+          db.exec('BEGIN IMMEDIATE');
+          try {
+            db.prepare("UPDATE pilot_deliveries SET state='accepted',provider_id=?,updated_at=? WHERE id=?").run(sent.id,at,d.id);
+            db.prepare("INSERT OR IGNORE INTO outbox_messages(business_id,quote_id,step_number,delivery_mode,channel,recipient,subject,body,status,attempt_count,sent_at,created_at,updated_at) VALUES (?,?,?,?,'email',?,?,?,'sent',1,?,?,?)").run(b.id,d.quote_id,d.step,sent.provider,p.to,p.subject,text,at,at,at);
+            db.prepare('UPDATE quotes SET last_sent_at=?,updated_at=? WHERE business_id=? AND id=?').run(at,at,b.id,d.quote_id);
+            db.prepare("UPDATE pilot_leads SET stage=CASE WHEN stage='new' THEN 'contacted' ELSE stage END,updated_at=? WHERE business_id=? AND quote_id=?").run(at,b.id,d.quote_id);
+            db.prepare("INSERT INTO conversation_messages(business_id,quote_id,direction,channel,sender,recipient,subject,body,delivery_mode,status,created_at) VALUES (?,?,'outbound_followup','email',?,?,?,?,'" + sent.provider + "','sent',?)").run(b.id,d.quote_id,sent.from,p.to,p.subject,text,at);
+            logQuoteEvent(db,b.id,d.quote_id,'followup_sent','Approved reply sent via ' + (sent.provider === 'smtp' ? 'SMTP relay' : 'Resend'),at);
+            db.exec('COMMIT');
+          } catch (e) { db.exec('ROLLBACK'); throw e; }
+          result.sent++; sentToday++;
+        } catch (e) {
+          const attempts = d.attempts+1;
+          const terminal = attempts >= Math.max(1,b.maxRetries);
+          const error = e instanceof Error ? e.message.slice(0,200) : 'Send failed';
+          db.prepare('UPDATE pilot_deliveries SET state=?,error=?,next_at=?,updated_at=? WHERE id=?').run(terminal?'failed':'retry',error,new Date(Date.now()+Math.max(1,b.retryDelayMinutes)*60000).toISOString(),iso(),d.id);
+          if (terminal) {
+            result.failed++; emitPilotEvent(db,b.id,'failed_send',{quoteId:d.quote_id,deliveryId:d.id});
+            queueOperationalAlert(db,'email delivery failed',String(d.id));
+            createAlert(db,b.id,d.quote_id,'send_failed','Email needs attention',error,iso());
+          } else result.retried++;
+        }
       }
     }
   }

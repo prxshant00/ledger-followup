@@ -116,13 +116,26 @@ if (openaiKey && openaiModel) {
   add('AI Suggestions', 'LEDGER_FREE_AI / OPENAI_API_KEY', 'OPTIONAL', 'Disabled. Set LEDGER_FREE_AI=1 or add OPENAI_API_KEY');
 }
 
-const liveReady =
-  allowLive &&
+const smtpUser = process.env.SMTP_USER || '';
+const smtpPass = process.env.SMTP_PASS || '';
+const smtpConfigured = Boolean(smtpUser.trim() && smtpPass.trim());
+if (smtpConfigured) {
+  add('SMTP Relay (optional)', 'SMTP_USER', 'OK', `${smtpUser} (${process.env.SMTP_HOST || 'smtp.gmail.com'}:${process.env.SMTP_PORT || '465'})`);
+  add('SMTP Relay (optional)', 'SMTP_PASS', 'OK', 'Configured (hidden)');
+} else {
+  add('SMTP Relay (optional)', 'SMTP_USER / SMTP_PASS', 'OPTIONAL', 'Alternative to Resend for live testing via Gmail App Password');
+}
+
+const resendReady = Boolean(
   resendKey &&
   resendFrom &&
   resendWebhook.startsWith('whsec_') &&
   Buffer.from(resendWebhook.slice(6), 'base64').length >= 16 &&
-  /^[a-z0-9.-]+$/i.test(replyDomain) &&
+  /^[a-z0-9.-]+$/i.test(replyDomain)
+);
+const liveReady =
+  allowLive &&
+  (resendReady || smtpConfigured) &&
   publicUrl.startsWith('https://') &&
   adminPw.length >= 12 &&
   masterBytes === 32;
@@ -145,7 +158,7 @@ if (asJson) {
     console.log(`  ${pad} ${r.key} — ${r.detail}`);
   }
   console.log('\n' + '-'.repeat(70));
-  console.log(`Live email ready: ${liveReady ? 'YES' : 'NO (running safely in test mode)'}`);
+  console.log(`Live email ready: ${liveReady ? `YES (${resendReady ? 'Resend' : 'SMTP relay'})` : 'NO (running safely in test mode)'}`);
   console.log(`Zapier outgoing ready: ${rawHosts.includes('hooks.zapier.com') ? 'YES (hooks.zapier.com allowlisted)' : 'NO (add hooks.zapier.com to LEDGER_WEBHOOK_HOSTS)'}`);
   console.log(`AI suggestions enabled: ${openaiKey && openaiModel ? `YES (${openaiModel})` : freeAi ? 'YES (local-free · $0)' : 'NO'}`);
   console.log('');
