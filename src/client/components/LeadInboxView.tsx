@@ -35,6 +35,7 @@ function LeadEditor({lead,businessId,onClose,onSaved}:{lead:Lead|null;businessId
   useEffect(()=>{let active=true;call('/api/pilot/businesses/'+businessId).then(s=>{if(active){setAiAvailable(!!s.aiConfigured);setAiModel(String(s.aiModel||''));}}).catch(()=>{});return ()=>{active=false;};},[businessId]);
   const [ai,setAi]=useState<{category:string;urgency?:string;summary:string;followUpQuestions?:string[];draft:string}|null>(null);
   const [aiNotice,setAiNotice]=useState('');
+  const [draftQueued,setDraftQueued]=useState(false);
   const [timeline,setTimeline]=useState<Array<{id:number;summary:string;createdAt:string}>|null>(null);
   useEffect(()=>{
     if(!lead) return;
@@ -66,22 +67,27 @@ function LeadEditor({lead,businessId,onClose,onSaved}:{lead:Lead|null;businessId
       ? 'Generate a free local triage summary and reply draft? No data leaves your server and there are no API charges.'
       : `Send the PII-redacted service and enquiry notes to ${aiModel || 'the configured AI model'} for a suggested summary and draft? API usage may incur charges.`;
     if(!window.confirm(promptText)) return;
-    setBusy(true);setError('');setAiNotice('');
+    setBusy(true);setError('');setAiNotice('');setDraftQueued(false);
     try {setAi(await call(base+'/'+lead.id+'/suggest','POST',{shareDetails:true}));}
     catch(e){setError(e instanceof Error?e.message:'AI assistance unavailable.');}finally{setBusy(false);}
   }
   async function queueDraft() {
-    if(!lead || !ai) return;
+    if(!lead || !ai || draftQueued || busy) return;
     setBusy(true);setError('');setAiNotice('');
     try {
       const subject = `Re: Your ${lead.service} enquiry`;
       const res = await call(base+'/'+lead.id+'/queue-draft','POST',{subject,body:ai.draft});
+      setDraftQueued(true);
       setAiNotice(res.state==='simulated'
         ?'Queued in Approvals as a test preview (no real email will send in Test mode).'
         :'Queued in Approvals — open the Approvals tab to review and send.');
       const t = await call(base+'/'+lead.id+'/timeline').catch(()=>[]);
       setTimeline(t);
-    } catch(e){setError(e instanceof Error?e.message:'Could not queue draft.');}finally{setBusy(false);}
+    } catch(e){
+      const msg = e instanceof Error?e.message:'Could not queue draft.';
+      if(/already queued/i.test(msg)) setDraftQueued(true);
+      setError(msg);
+    }finally{setBusy(false);}
   }
   async function action(kind:'reply'|'opt-out'|'note') {
     if(!lead) return;
@@ -130,11 +136,11 @@ function LeadEditor({lead,businessId,onClose,onSaved}:{lead:Lead|null;businessId
             <button
               type="button"
               className="lead-primary"
-              disabled={busy||!lead.email||!lead.consent}
+              disabled={busy||draftQueued||!lead.email||!lead.consent}
               title={!lead.email||!lead.consent?'Save a valid email and tick Email follow-up permitted first':undefined}
               onClick={queueDraft}
             >
-              <Check size={15}/>Send draft to Approvals
+              <Check size={15}/>{draftQueued?'Queued in Approvals':'Send draft to Approvals'}
             </button>
             <button
               type="button"

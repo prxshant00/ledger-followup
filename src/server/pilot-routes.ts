@@ -345,12 +345,14 @@ export function installPilot(app:Express,db:AppDatabase) {
       const settings=db.prepare('SELECT live FROM pilot_settings WHERE business_id=?').get(b) as {live:number}|undefined;
       const isLive=Boolean(settings?.live && liveReady());
       const state=isLive?'awaiting_approval':'simulated';
+      const payloadJson=JSON.stringify({to:row.email,subject,body});
+      const dup=db.prepare("SELECT id FROM pilot_deliveries WHERE business_id=? AND quote_id=? AND step>=100 AND state IN ('simulated','awaiting_approval','approved','queued','retry') AND payload=?").get(b,leadId,payloadJson);
+      if (dup) return {status:409,body:{error:'This draft is already queued in Approvals.'}};
       const maxRow=db.prepare('SELECT COALESCE(MAX(step),99) AS m FROM pilot_deliveries WHERE business_id=? AND quote_id=?').get(b,leadId) as {m:number};
       const step=Math.max(100,Number(maxRow?.m||99)+1);
       const now=iso();
-      const payload={to:row.email,subject,body};
       const ins=db.prepare('INSERT INTO pilot_deliveries(business_id,quote_id,step,state,token,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)')
-        .run(b,leadId,step,state,randomToken(),JSON.stringify(payload),now,now);
+        .run(b,leadId,step,state,randomToken(),payloadJson,now,now);
       logQuoteEvent(db,b,leadId,'queued_draft',isLive?'AI reply draft queued in Approvals for review':'AI reply draft queued as test preview in Approvals',now);
       return {status:201,body:{id:Number(ins.lastInsertRowid),state,step}};
     });
