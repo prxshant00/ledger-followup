@@ -7,6 +7,7 @@
 !scripts/
 scripts/*
 !scripts/backup.mjs
+!scripts/backup-crypto.mjs
 !scripts/restore.mjs
 !n8n/
 n8n/*

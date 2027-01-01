@@ -18,6 +18,7 @@ import {
 import type { Business, ChannelPreference, CsvImportResult, Quote, QuoteEvent, QuoteStatus } from '../../shared/types';
 import { api } from '../lib/api';
 import { SpotlightCard } from './SpotlightCard';
+import { formatMoney } from '../lib/format';
 
 interface QuotesViewProps {
   business: Business;
@@ -54,7 +55,7 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
     service: '',
     quoteDate: new Date().toISOString().slice(0, 10),
     value: '0',
-    consent: true,
+    consent: false,
     preferredChannel: 'auto' as ChannelPreference,
     notes: '',
   });
@@ -87,10 +88,16 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
 
   const handleBulk = async (action: 'mark_won' | 'mark_lost' | 'mark_open' | 'enable_consent' | 'disable_consent' | 'delete') => {
     if (selectedIds.length === 0) return;
-    const res = await api.bulkQuotesAction(business.id, selectedIds, action);
-    setSelectedIds([]);
-    notify(`Updated ${res.affected} quote(s).`);
-    await onRefresh();
+    if (action === 'enable_consent' && !window.confirm('Confirm you have recorded permission for email follow-ups for every selected customer.')) return;
+    if (action === 'delete' && !window.confirm('Permanently delete the selected quotes and their history?')) return;
+    try {
+      const res = await api.bulkQuotesAction(business.id, selectedIds, action);
+      setSelectedIds([]);
+      notify(`Updated ${res.affected} quote(s).`);
+      await onRefresh();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not update quotes.', 'error');
+    }
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -123,7 +130,7 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
     try {
       await api.createQuote(business.id, { ...newQuote, value: Number(newQuote.value || 0), status: 'open' });
       setShowAdd(false);
-      setNewQuote({ ...newQuote, name: '', email: '', phone: '', service: '', value: '0', notes: '' });
+      setNewQuote({ ...newQuote, name: '', email: '', phone: '', service: '', value: '0', notes: '', consent: false });
       notify('Quote added.');
       await onRefresh();
     } catch (err) {
@@ -161,24 +168,34 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
       return;
     }
     setExpandedQuoteId(quoteId);
-    const events = await api.getQuoteHistory(business.id, quoteId);
-    setHistoryMap((prev) => ({ ...prev, [quoteId]: events }));
-  };
-
-  const handleStatus = async (quote: Quote, status: QuoteStatus) => {
-    await api.updateQuoteStatus(business.id, quote.id, status);
-    notify(`Marked "${quote.name}" as ${status}.`);
-    await onRefresh();
-    if (expandedQuoteId === quote.id) {
-      const events = await api.getQuoteHistory(business.id, quote.id);
-      setHistoryMap((prev) => ({ ...prev, [quote.id]: events }));
+    try {
+      const events = await api.getQuoteHistory(business.id, quoteId);
+      setHistoryMap((prev) => ({ ...prev, [quoteId]: events }));
+    } catch (err) {
+      setExpandedQuoteId(null);
+      notify(err instanceof Error ? err.message : 'Could not load history.', 'error');
     }
   };
 
+  const handleStatus = async (quote: Quote, status: QuoteStatus) => {
+    try {
+      await api.updateQuoteStatus(business.id, quote.id, status);
+      notify(`Marked "${quote.name}" as ${status}.`);
+      await onRefresh();
+      if (expandedQuoteId === quote.id) {
+        const events = await api.getQuoteHistory(business.id, quote.id);
+        setHistoryMap((prev) => ({ ...prev, [quote.id]: events }));
+      }
+    } catch (err) { notify(err instanceof Error ? err.message : 'Could not update status.', 'error'); }
+  };
+
   const handleDelete = async (quote: Quote) => {
-    await api.deleteQuote(business.id, quote.id);
-    notify(`Deleted quote "${quote.name}".`);
-    await onRefresh();
+    if (!window.confirm(`Permanently delete the quote for "${quote.name}" and its history?`)) return;
+    try {
+      await api.deleteQuote(business.id, quote.id);
+      notify(`Deleted quote "${quote.name}".`);
+      await onRefresh();
+    } catch (err) { notify(err instanceof Error ? err.message : 'Could not delete quote.', 'error'); }
   };
 
   return (
@@ -224,22 +241,22 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
           <form onSubmit={handleCreateQuote} className="space-y-4">
             <h2 className="text-base font-semibold">Add a New Quote</h2>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <input required placeholder="Customer name *" value={newQuote.name} onChange={(e) => setNewQuote({ ...newQuote, name: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
-              <input required placeholder="Service *" value={newQuote.service} onChange={(e) => setNewQuote({ ...newQuote, service: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
-              <input type="email" placeholder="Email" value={newQuote.email} onChange={(e) => setNewQuote({ ...newQuote, email: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
-              <input placeholder="Phone (+91... / +1...)" value={newQuote.phone} onChange={(e) => setNewQuote({ ...newQuote, phone: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+              <input required aria-label="Customer name" placeholder="Customer name *" value={newQuote.name} onChange={(e) => setNewQuote({ ...newQuote, name: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+              <input required aria-label="Service" placeholder="Service *" value={newQuote.service} onChange={(e) => setNewQuote({ ...newQuote, service: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+              <input type="email" aria-label="Email" placeholder="Email" value={newQuote.email} onChange={(e) => setNewQuote({ ...newQuote, email: e.target.value, consent: false })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+              <input aria-label="Phone" placeholder="Phone (e.g. 07700 900123)" value={newQuote.phone} onChange={(e) => setNewQuote({ ...newQuote, phone: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <input type="date" required value={newQuote.quoteDate} onChange={(e) => setNewQuote({ ...newQuote, quoteDate: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
-              <input type="number" min={0} placeholder="Value" value={newQuote.value} onChange={(e) => setNewQuote({ ...newQuote, value: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
-              <select value={newQuote.preferredChannel} onChange={(e) => setNewQuote({ ...newQuote, preferredChannel: e.target.value as ChannelPreference })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm">
+              <input type="date" aria-label="Quote date" required value={newQuote.quoteDate} onChange={(e) => setNewQuote({ ...newQuote, quoteDate: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+              <input type="number" min={0} max={100000000} step="0.01" aria-label="Quote value" placeholder="Value" value={newQuote.value} onChange={(e) => setNewQuote({ ...newQuote, value: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+              <select aria-label="Preferred channel" value={newQuote.preferredChannel} onChange={(e) => setNewQuote({ ...newQuote, preferredChannel: e.target.value as ChannelPreference })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm">
                 <option value="auto">Channel: Auto</option>
                 <option value="email">Channel: Email</option>
                 <option value="sms">Channel: SMS</option>
               </select>
               <label className="flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--card-elevated)] px-3 text-sm">
-                <input type="checkbox" checked={newQuote.consent} onChange={(e) => setNewQuote({ ...newQuote, consent: e.target.checked })} className="h-4 w-4 accent-[var(--brand)]" />
-                Consent given
+                <input type="checkbox" disabled={!newQuote.email.trim()} checked={newQuote.consent} onChange={(e) => setNewQuote({ ...newQuote, consent: e.target.checked })} className="h-4 w-4 accent-[var(--brand)]" />
+                Email follow-up permitted
               </label>
             </div>
             <input placeholder="Notes (optional)" value={newQuote.notes} onChange={(e) => setNewQuote({ ...newQuote, notes: e.target.value })} className="min-h-[42px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
@@ -343,14 +360,39 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
         </div>
       )}
 
+      {/* Compact, actionable cards on narrow screens: no horizontal table scrolling. */}
+      {filtered.length>0 && <section aria-label="Quote cards" className="space-y-3 md:hidden">
+        {filtered.map(q=><article key={q.id} className="saas-card min-w-0 space-y-3 p-4">
+          <div className="flex items-start gap-3">
+            <input type="checkbox" aria-label={`Select ${q.name}`} checked={selectedIds.includes(q.id)} onChange={()=>toggleSelectOne(q.id)} className="mt-1 h-5 w-5 shrink-0 accent-[var(--brand)]"/>
+            <div className="min-w-0 flex-1 break-words"><h2 className="font-semibold">{q.name}</h2><p className="text-sm">{q.service}</p><p className="text-xs text-[var(--muted)]">{q.email ?? q.phone ?? 'No contact'}</p></div>
+            <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium capitalize ${STATUS_BADGE[q.status]}`}>{q.status}</span>
+          </div>
+          <div className="flex flex-wrap justify-between gap-2 border-y border-[var(--border)] py-2.5 text-sm">
+            <strong>{formatMoney(q.value,business.timeZone)}</strong>
+            <span className="text-[var(--muted)]">{q.quoteDate} · {q.sentCount ?? 0} sent</span>
+            <span className={q.isSuppressed?'text-[var(--danger)]':'text-[var(--muted)]'}>{q.isSuppressed?'Opted out':q.consent?'Email permitted':'No permission'}</span>
+          </div>
+          <div className="flex flex-wrap gap-2 text-xs font-medium">
+            <button type="button" onClick={()=>setEditingQuote({...q})} className="min-h-[44px] rounded-lg border border-[var(--border)] px-3">Edit Quote</button>
+            <button type="button" onClick={()=>onOpenInbox(q.id)} className="min-h-[44px] rounded-lg border border-[var(--border)] px-3">Messages</button>
+            {q.status!=='won'&&<button type="button" onClick={()=>handleStatus(q,'won')} className="min-h-[44px] rounded-lg border border-[var(--border)] px-3 text-[var(--success)]">Mark Won</button>}
+            {q.status!=='lost'&&<button type="button" onClick={()=>handleStatus(q,'lost')} className="min-h-[44px] rounded-lg border border-[var(--border)] px-3">Mark Lost</button>}
+            {q.status!=='open'&&<button type="button" onClick={()=>handleStatus(q,'open')} className="min-h-[44px] rounded-lg border border-[var(--border)] px-3">Reopen</button>}
+            <button type="button" aria-expanded={expandedQuoteId===q.id} onClick={()=>toggleHistory(q.id)} className="min-h-[44px] rounded-lg border border-[var(--border)] px-3">History</button>
+            <button type="button" onClick={()=>handleDelete(q)} className="min-h-[44px] rounded-lg border border-[var(--border)] px-3 text-[var(--danger)]">Delete</button>
+          </div>
+          {expandedQuoteId===q.id&&<ul className="space-y-2 border-l-2 border-[var(--brand)]/30 pl-3 text-xs">{(historyMap[q.id]??[]).map(ev=><li key={ev.id}><strong>{ev.summary}</strong><p className="text-[var(--muted)]">{new Date(ev.createdAt).toLocaleString('en-GB')}</p>{ev.details&&<p className="break-words">{ev.details}</p>}</li>)}</ul>}
+        </article>)}
+      </section>}
       {/* Table */}
-      <SpotlightCard className="overflow-x-auto">
+      <SpotlightCard className={filtered.length>0?"hidden md:block":""}>
         {filtered.length === 0 ? (
           <div className="p-10 text-center text-sm text-[var(--muted)]">
             No quotes found. Click <strong>Add Quote</strong> or <strong>Import CSV</strong> above to get started.
           </div>
         ) : (
-          <table className="w-full min-w-[820px] text-left text-sm">
+          <div className="overflow-x-auto"><table className="w-full min-w-[820px] text-left text-sm">
             <thead>
               <tr className="border-b border-[var(--border)] bg-[var(--card-elevated)] text-xs font-medium text-[var(--muted)]">
                 <th className="w-10 px-4 py-3">
@@ -397,7 +439,7 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
                         <div>{q.quoteDate}</div>
                         <div className="text-[var(--brand)]">{q.sentCount ?? 0} sent</div>
                       </td>
-                      <td className="px-4 py-3.5 align-top text-right font-medium">{q.value.toLocaleString()}</td>
+                      <td className="px-4 py-3.5 align-top text-right font-medium">{formatMoney(q.value,business.timeZone)}</td>
                       <td className="px-4 py-3.5 align-top text-xs">
                         <span className={q.consent ? 'font-medium text-[var(--success)]' : 'font-medium text-[var(--danger)]'}>
                           {q.consent ? 'Yes' : 'No'}
@@ -466,7 +508,7 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
                 );
               })}
             </tbody>
-          </table>
+          </table></div>
         )}
       </SpotlightCard>
 
@@ -486,7 +528,7 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--muted)]">Email</label>
-                <input type="email" value={editingQuote.email ?? ''} onChange={(e) => setEditingQuote({ ...editingQuote, email: e.target.value || null })} className="min-h-[40px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+                <input type="email" aria-label="Edit email" value={editingQuote.email ?? ''} onChange={(e) => setEditingQuote({ ...editingQuote, email: e.target.value || null, consent: false })} className="min-h-[40px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--muted)]">Phone</label>
@@ -519,7 +561,7 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
               </div>
             </div>
             <label className="flex cursor-pointer items-center gap-2 text-sm">
-              <input type="checkbox" checked={editingQuote.consent} onChange={(e) => setEditingQuote({ ...editingQuote, consent: e.target.checked })} className="h-4 w-4 accent-[var(--brand)]" />
+              <input type="checkbox" disabled={!editingQuote.email || editingQuote.isSuppressed} checked={editingQuote.consent && Boolean(editingQuote.email)} onChange={(e) => setEditingQuote({ ...editingQuote, consent: e.target.checked })} className="h-4 w-4 accent-[var(--brand)]" />
               Customer consented to follow-up messages
             </label>
             <div>

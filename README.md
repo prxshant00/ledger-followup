@@ -219,3 +219,7 @@ Set `OPENAI_API_KEY` and `OPENAI_MODEL` on the server to enable the suggestion b
 
 Run `npm run lint`, `npm test` and `npm run build`. Automated tests use isolated databases and a fake email transport. They cover scoped API access, duplicate intake, conversion, approval, retries, reply/opt-out suppression and notification behaviour. Real phone-provider triggers, Resend delivery and inbound routing, OpenAI responses, HTTPS, backup restoration and external alert delivery require client-specific configuration and a controlled live test. Keep the business in test mode until those checks pass.
 
+
+## Pilot release audit and encrypted off-host recovery
+
+See [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) for the hardening summary, operator checklist, encrypted remote backup overlay, rollback/recovery steps and remaining pilot gates.

@@ -53,6 +53,10 @@ export function cleanupExpired(db: AppDatabase) {
   db.prepare('DELETE FROM pilot_sessions WHERE expires<=?').run(now);
   db.prepare('DELETE FROM client_sessions WHERE expires<=?').run(now);
   db.prepare('DELETE FROM pilot_limits WHERE expires<=?').run(Math.floor(now / 1000));
+  // Keep a small tombstone so old retries cannot recreate or reapply an action.
+  // Full cached responses may include personal information.
+  db.prepare(`UPDATE pilot_requests SET status=410,body='{"error":"Idempotency replay window expired."}'
+    WHERE status<>410 AND created_at<=?`).run(new Date(now-30*86400000).toISOString());
 }
 
 // Readiness remains false until the first successful cycle and after a failed cycle.

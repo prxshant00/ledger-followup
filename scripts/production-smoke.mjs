@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readdirSync, rmSync, symlinkSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, symlinkSync, statSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -13,11 +13,14 @@ const origin = 'https://workspace.example.test';
 const database = join(dir, 'ledger.db');
 const restored = join(dir, 'restored.db');
 const backupDir = join(dir, 'backups');
+const offhost = join(dir, 'simulated-remote');
+mkdirSync(offhost);
 const env = {
   NODE_ENV: 'production', LEDGER_PUBLIC_URL: origin, LEDGER_ALLOW_LIVE: '0',
   LEDGER_ADMIN_PASSWORD: randomBytes(24).toString('base64url'),
   LEDGER_MASTER_KEY: randomBytes(32).toString('base64'),
   LEDGER_DB_PATH: database, LEDGER_BACKUP_DIR: backupDir,
+  LEDGER_BACKUP_KEY: randomBytes(32).toString('base64'), LEDGER_OFFHOST_BACKUP_DIR: offhost,
 };
 const opts = { env, cwd: dir, timeout: 20000, stdio: 'pipe' };
 const run = (name, ...args) => execFileSync(process.execPath, [resolve('scripts',name), ...args], opts);
@@ -85,8 +88,22 @@ try {
   assert.equal(snapshots.length, 1);
   const snapshot = join(backupDir, snapshots[0]);
   assert.equal(statSync(snapshot).mode & 0o077, 0);
+  const copies = readdirSync(offhost);
+  assert.equal(copies.length, 1);
+  const sealed = join(offhost, copies[0]);
+  assert.ok(sealed.endsWith('.db.enc'));
+  assert.equal(statSync(sealed).mode & 0o077, 0);
+  assert.notEqual(readFileSync(sealed).subarray(0,16).toString(), 'SQLite format 3\0');
+  const broken=join(dir,'corrupt.db.enc'), failed=join(dir,'failed.db');
+  const ciphertext=readFileSync(sealed); ciphertext[ciphertext.length-1]^=1;
+  writeFileSync(broken,ciphertext);
+  assert.throws(()=>run('restore.mjs',broken,failed));
+  assert.equal(existsSync(failed),false);
+  assert.throws(()=>execFileSync(process.execPath,[resolve('scripts','restore.mjs'),sealed,failed],
+    {...opts,env:{...env,LEDGER_BACKUP_KEY:randomBytes(32).toString('base64')}}));
+  assert.equal(existsSync(failed),false);
   await stop();
-  run('restore.mjs', snapshot, restored);
+  run('restore.mjs', sealed, restored);
   assert.throws(() => run('restore.mjs', snapshot, restored), /new database path/);
   await start(restored);
   await api('/businesses', undefined, 401);
@@ -97,7 +114,7 @@ try {
   assert.equal(leads.length, 1);
   assert.equal(leads[0].name, lead.name);
   await stop();
-  console.log('Production smoke passed including backup, restore, access revocation and shutdown.');
+  console.log('Production smoke passed including local/encrypted backup, tamper and wrong-key rejection, restore, access revocation and shutdown.');
 } finally {
   if (child && child.exitCode === null) { child.kill('SIGKILL'); await exit; }
   rmSync(dir, { recursive: true, force: true });

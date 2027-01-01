@@ -21,12 +21,27 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
-      - run: npm audit --omit=dev --audit-level=high
+      - run: npm audit --audit-level=high
       - run: npm run lint
       - run: npm test
       - run: npm run build
       - run: node scripts/production-smoke.mjs
       - run: npm run zapier:test
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
   containers:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -43,6 +58,11 @@ jobs:
             LEDGER_HOST=ledger.example.test LEDGER_PUBLIC_URL=https://ledger.example.test > .env.pilot.local
           export COMPOSE_FILE=compose.pilot.yml LEDGER_HOST=ledger.example.test
           docker compose config --quiet
+          mkdir -p simulated-offhost
+          chmod 700 simulated-offhost
+          printf 'LEDGER_BACKUP_KEY=%s\n' "$(openssl rand -base64 32)" > .env.backup.local
+          export LEDGER_OFFHOST_HOST_DIR="$PWD/simulated-offhost"
+          docker compose -f compose.pilot.yml -f compose.offhost.yml config --quiet
           docker compose build app backup
           docker compose up -d --wait --wait-timeout 150 app
           docker compose exec -T app node -e "require('fs').accessSync('n8n/pilot/ledger-quote-intake.json')"

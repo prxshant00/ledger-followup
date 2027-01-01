@@ -2,6 +2,7 @@ import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { installPilot } from './pilot-routes.js';
 import { markPilot } from './pilot-mode.js';
+import { fireQuoteWorkflow } from './pilot-workflows.js';
 import { runPilotScheduler, emitPilotEvent, iso } from './pilot-core.js';
 import cors from 'cors';
 import fs from 'node:fs';
@@ -53,6 +54,8 @@ import {
 } from './workflowEngine.js';
 import {
   buildDedupKey,
+  escapeSpreadsheetCell,
+  findDuplicateQuote,
   importQuotesFromCsv,
   isValidDateYYYYMMDD,
   isValidEmail,
@@ -140,10 +143,20 @@ function parseFollowUpDays(input: unknown): number[] {
   return [2, 5, 14];
 }
 
+function pilotSettingsError(body:any):string|null {
+  if (!body || typeof body!=='object' || Array.isArray(body)) return 'Invalid business settings.';
+  const ranges:Record<string,[number,number]>={dailyCap:[1,1000],minGapDays:[1,365],maxRetries:[1,5],retryDelayMinutes:[1,1440]};
+  for (const [key,[min,max]] of Object.entries(ranges))
+    if (key in body && (!Number.isInteger(body[key]) || body[key]<min || body[key]>max)) return key+' must be a whole number between '+min+' and '+max+'.';
+  if ('followUpDays' in body && (!Array.isArray(body.followUpDays) || body.followUpDays.length<1 || body.followUpDays.length>10 ||
+      body.followUpDays.some((day:unknown)=>typeof day!=='number' || !Number.isInteger(day) || day<0 || day>365) ||
+      new Set(body.followUpDays).size!==body.followUpDays.length))
+    return 'Provide 1–10 distinct whole-day delays between 0 and 365.';
+  return null;
+}
+
 function escapeCsvCell(val: unknown): string {
-  const s = val === null || val === undefined ? '' : String(val);
-  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-  return s;
+  return escapeSpreadsheetCell(val);
 }
 
 export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): express.Express {
@@ -590,6 +603,8 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
 
   app.post('/api/businesses', (req, res) => {
     const b = req.body ?? {};
+    const invalid=options.pilot ? pilotSettingsError(b):null;
+    if (invalid) return res.status(400).json({error:invalid});
     const name = String(b.name ?? '').trim();
     if (!name) {
       res.status(400).json({ error: 'Business name is required.' });
@@ -689,6 +704,8 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
     }
 
     const b = req.body ?? {};
+    const invalid=options.pilot ? pilotSettingsError(b):null;
+    if (invalid) return res.status(400).json({error:invalid});
     const name = String(b.name ?? existing.name).trim();
     if (!name) {
       res.status(400).json({ error: 'Business name is required.' });
@@ -786,16 +803,22 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
     }
     const nowIso = getNowIso(db);
     let affected = 0;
-    for (const qId of ids) {
+    if (options.pilot && (!['mark_won','mark_lost','mark_open','enable_consent','disable_consent','delete'].includes(action) || ids.length>500))
+      return res.status(400).json({error:'Select up to 500 quotes and a valid action.'});
+    for (const qId of new Set(ids)) {
+      const current=options.pilot?db.prepare('SELECT * FROM pilot_visible_quotes WHERE business_id=? AND id=?').get(bizId,qId) as any:null;
+      if (options.pilot && !current) continue;
       if (action === 'mark_won' || action === 'mark_lost' || action === 'mark_open') {
         const status = action === 'mark_won' ? 'won' : action === 'mark_lost' ? 'lost' : 'open';
         const info = db.prepare('UPDATE quotes SET status = ?, updated_at = ? WHERE id = ? AND business_id = ?').run(status, nowIso, qId, bizId);
         if (info.changes > 0) {
           logQuoteEvent(db, bizId, qId, `status_${status}`, `Bulk action set status to ${status}`, nowIso);
+          if (options.pilot && status==='won' && current.status!=='won') { emitPilotEvent(db,bizId,'won',{quoteId:qId}); fireQuoteWorkflow(db,bizId,qId,'quote_won'); }
           affected++;
         }
       } else if (action === 'enable_consent' || action === 'disable_consent') {
         const c = action === 'enable_consent' ? 1 : 0;
+        if (options.pilot && c && (!current.email || !isValidEmail(current.email) || isPersonSuppressed(db,bizId,current.email,null))) continue;
         const info = db.prepare('UPDATE quotes SET consent = ?, updated_at = ? WHERE id = ? AND business_id = ?').run(c, nowIso, qId, bizId);
         if (info.changes > 0) affected++;
       } else if (action === 'delete') {
@@ -1813,6 +1836,15 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
       return;
     }
     const b = req.body ?? {};
+    if (options.pilot && (
+      ['name','service','notes','quoteDate'].some(k => k in b && typeof b[k] !== 'string') ||
+      ['email','phone'].some(k => k in b && b[k] !== null && typeof b[k] !== 'string') ||
+      ('consent' in b && typeof b.consent !== 'boolean') ||
+      ('value' in b && (typeof b.value !== 'number' || b.value > 100000000)) ||
+      ['name','service'].some(k => typeof b[k] === 'string' && b[k].length > 200) ||
+      (typeof b.notes === 'string' && b.notes.length > 10000) ||
+      ['email','phone'].some(k => typeof b[k] === 'string' && b[k].length > 254)
+    )) return res.status(400).json({error:'Invalid quote fields. Consent must be a boolean.'});
     const name = String(b.name ?? '').trim();
     const service = String(b.service ?? '').trim();
     const email = normalizeEmail(b.email);
@@ -1821,6 +1853,7 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
     const value = Number(b.value ?? 0);
     const status = (['open', 'replied', 'won', 'lost'].includes(b.status) ? b.status : 'open') as QuoteStatus;
     const consent = Boolean(b.consent);
+    if (options.pilot && consent && !email) return res.status(400).json({error:'Email consent requires a valid email address.'});
     const preferred = ['email', 'sms', 'auto'].includes(b.preferredChannel) ? b.preferredChannel : 'auto';
     const notes = String(b.notes ?? '').trim();
 
@@ -1855,7 +1888,7 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
 
     const nowIso = getNowIso(db);
     const dedupKey = buildDedupKey(email, phone, quoteDate, service);
-    const existing = db.prepare('SELECT id FROM quotes WHERE business_id = ? AND dedup_key = ?').get(bizId, dedupKey) as any;
+    const existing = (options.pilot && findDuplicateQuote(db,bizId,email,phone,quoteDate,service)) || db.prepare('SELECT id FROM quotes WHERE business_id = ? AND dedup_key = ?').get(bizId, dedupKey) as any;
     if (existing) {
       res.status(409).json({ error: 'A quote with this contact, date, and service already exists.' });
       return;
@@ -1870,6 +1903,7 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
       `)
       .run(bizId, name, phone, email, service, quoteDate, value, status, consent ? 1 : 0, preferred, dedupKey, notes, nowIso, nowIso);
     const quoteId = Number(info.lastInsertRowid);
+    if (options.pilot) fireQuoteWorkflow(db,bizId,quoteId,'quote_created');
     logQuoteEvent(db, bizId, quoteId, 'manual_created', `Quote added manually (${status}, consent: ${consent ? 'yes' : 'no'})`, nowIso);
     res.status(201).json(mapQuoteRow(db.prepare('SELECT * FROM quotes WHERE id = ?').get(quoteId)));
   });
@@ -1877,19 +1911,28 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
   app.put('/api/businesses/:id/quotes/:quoteId', (req, res) => {
     const bizId = Number(req.params.id);
     const quoteId = Number(req.params.quoteId);
-    const existing = db.prepare('SELECT * FROM quotes WHERE id = ? AND business_id = ?').get(quoteId, bizId) as any;
+    const existing = db.prepare(`SELECT * FROM ${quoteReadTable} WHERE id = ? AND business_id = ?`).get(quoteId, bizId) as any;
     if (!existing) {
       res.status(404).json({ error: 'Quote not found.' });
       return;
     }
     const b = req.body ?? {};
+    if (options.pilot && (
+      ['name','service','notes','quoteDate'].some(k => k in b && typeof b[k] !== 'string') ||
+      ['email','phone'].some(k => k in b && b[k] !== null && typeof b[k] !== 'string') ||
+      ('consent' in b && typeof b.consent !== 'boolean') ||
+      ('value' in b && (typeof b.value !== 'number' || b.value > 100000000)) ||
+      ['name','service'].some(k => typeof b[k] === 'string' && b[k].length > 200) ||
+      (typeof b.notes === 'string' && b.notes.length > 10000) ||
+      ['email','phone'].some(k => typeof b[k] === 'string' && b[k].length > 254)
+    )) return res.status(400).json({error:'Invalid quote fields. Consent must be a boolean.'});
     const name = String(b.name ?? existing.name).trim();
     const service = String(b.service ?? existing.service).trim();
     const email = b.email !== undefined ? normalizeEmail(b.email) : existing.email;
     const phone = b.phone !== undefined ? normalizePhone(b.phone) : existing.phone;
     const value = b.value !== undefined ? Number(b.value) : existing.value;
     const status = (['open', 'replied', 'won', 'lost'].includes(b.status) ? b.status : existing.status) as QuoteStatus;
-    const consent = b.consent !== undefined ? Boolean(b.consent) : existing.consent === 1;
+    const consent = b.consent !== undefined ? Boolean(b.consent) : existing.consent === 1 && (!options.pilot || email === existing.email);
     const preferred = ['email', 'sms', 'auto'].includes(b.preferredChannel) ? b.preferredChannel : existing.preferred_channel;
     const notes = b.notes !== undefined ? String(b.notes) : existing.notes ?? '';
 
@@ -1898,17 +1941,34 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
       return;
     }
 
+    if (options.pilot && ((email && !isValidEmail(email)) ||
+      (phone && !isValidPhone(phone)) || (consent && !email) ||
+      ('quoteDate' in b && !isValidDateYYYYMMDD(b.quoteDate)))) {
+      return res.status(400).json({error:'Provide valid contact details, email permission and quote date.'});
+    }
     const quoteDate =
       b.quoteDate && isValidDateYYYYMMDD(String(b.quoteDate)) ? String(b.quoteDate) : existing.quote_date;
+    let dedupKey=existing.dedup_key;
+    if (options.pilot) {
+      if (!db.prepare('SELECT 1 FROM pilot_leads WHERE business_id=? AND quote_id=?').get(bizId,quoteId))
+        dedupKey=buildDedupKey(email,phone,quoteDate,service);
+      if (findDuplicateQuote(db,bizId,email,phone,quoteDate,service,quoteId) ||
+        db.prepare('SELECT 1 FROM quotes WHERE business_id=? AND dedup_key=? AND id<>?').get(bizId,dedupKey,quoteId))
+        return res.status(409).json({error:'A quote with this contact, date, and service already exists.'});
+    }
     const nowIso = getNowIso(db);
     db.prepare(`
       UPDATE quotes
       SET name = ?, phone = ?, email = ?, service = ?, quote_date = ?, value = ?, status = ?, consent = ?,
-          preferred_channel = ?, notes = ?, updated_at = ?
+          preferred_channel = ?, notes = ?, dedup_key = ?, updated_at = ?
       WHERE id = ? AND business_id = ?
-    `).run(name, phone, email, service, quoteDate, value, status, consent ? 1 : 0, preferred, notes, nowIso, quoteId, bizId);
+    `).run(name, phone, email, service, quoteDate, value, status, consent ? 1 : 0, preferred, notes, dedupKey, nowIso, quoteId, bizId);
 
     logQuoteEvent(db, bizId, quoteId, 'manual_updated', 'Quote details updated manually', nowIso);
+    if (options.pilot && status!==existing.status) {
+      if (status==='won') { emitPilotEvent(db,bizId,'won',{quoteId}); fireQuoteWorkflow(db,bizId,quoteId,'quote_won'); }
+      if (status==='replied') { emitPilotEvent(db,bizId,'reply',{quoteId}); fireQuoteWorkflow(db,bizId,quoteId,'reply_received'); }
+    }
     res.json(mapQuoteRow(db.prepare('SELECT * FROM quotes WHERE id = ?').get(quoteId)));
   });
 
@@ -2010,7 +2070,10 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
       bizId
     );
     logQuoteEvent(db, bizId, quoteId, `status_${status}`, `Status changed from ${existing.status} to ${status}`, nowIso);
-    if (options.pilot && status==='won' && existing.status!=='won') emitPilotEvent(db,bizId,'won',{quoteId});
+    if (options.pilot && status==='won' && existing.status!=='won') { emitPilotEvent(db,bizId,'won',{quoteId}); fireQuoteWorkflow(db,bizId,quoteId,'quote_won'); }
+    if (options.pilot && status==='replied' && existing.status!=='replied') {
+      emitPilotEvent(db,bizId,'reply',{quoteId}); fireQuoteWorkflow(db,bizId,quoteId,'reply_received');
+    }
     res.json(mapQuoteRow(db.prepare('SELECT * FROM quotes WHERE id = ?').get(quoteId) as any));
   });
 

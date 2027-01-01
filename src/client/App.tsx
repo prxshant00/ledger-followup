@@ -641,6 +641,7 @@ export function App() {
                 setShowAllBusinesses(false);
                 setActiveTab(item.id);
               }}
+              aria-label={item.label}
               className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 px-1 text-[10px] font-medium ${
                 active ? 'text-[var(--brand)]' : 'text-[var(--muted)]'
               }`}

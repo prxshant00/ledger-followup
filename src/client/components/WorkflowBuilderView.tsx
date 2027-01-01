@@ -960,14 +960,21 @@ export function WorkflowBuilderView({ businessId }: { businessId: number }) {
                 )}
 
                 {selectedNode.type === 'queue_approval' && (
-                  <label className="block font-medium">
-                    Draft subject (human approval required)
-                    <input
-                      className="wf-field mt-1"
-                      value={String(selectedNode.config.subject || '')}
-                      onChange={(e) => updateSelectedConfig('subject', e.target.value)}
-                    />
-                  </label>
+                  <>
+                    <label className="block font-medium">
+                      Draft subject (human approval required)
+                      <input className="wf-field mt-1" maxLength={200}
+                        value={String(selectedNode.config.subject || '')}
+                        onChange={(e) => updateSelectedConfig('subject', e.target.value)} />
+                    </label>
+                    <label className="block font-medium">
+                      Draft message (optional)
+                      <textarea className="wf-field mt-1" rows={3} maxLength={5000}
+                        placeholder="Leave blank for a standard follow-up"
+                        value={String(selectedNode.config.body || '')}
+                        onChange={(e) => updateSelectedConfig('body', e.target.value)} />
+                    </label>
+                  </>
                 )}
 
                 {selectedNode.type === 'review_request' && (
