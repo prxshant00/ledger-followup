@@ -132,6 +132,7 @@ function getDecryptedMcpUrl(db: AppDatabase, businessId: number): string | null 
 async function mcpRpc(url: string, method: string, params: Record<string, unknown>, send: typeof fetch = fetch) {
   const response = await send(url, {
     method: 'POST',
+    redirect: 'error',
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json, text/event-stream',
@@ -169,7 +170,7 @@ export async function listZapierMcpTools(db: AppDatabase, businessId: number, se
   try {
     const rpc = await mcpRpc(url, 'tools/list', {}, send);
     if (rpc.error) {
-      return { status: 502, body: { error: String(rpc.error.message || 'Zapier MCP error.') } };
+      return { status: 502, body: { error: 'Zapier MCP reported an error. Review the tool connection.' } };
     }
     const tools = Array.isArray(rpc.result?.tools)
       ? rpc.result.tools.map((t: any) => ({
@@ -181,7 +182,7 @@ export async function listZapierMcpTools(db: AppDatabase, businessId: number, se
   } catch (err) {
     return {
       status: 502,
-      body: { error: err instanceof Error ? err.message : 'Unable to reach Zapier MCP.' },
+      body: { error: 'Unable to reach Zapier MCP. Check the connection securely.' },
     };
   }
 }
@@ -204,13 +205,13 @@ export async function callZapierMcpTool(
   try {
     const rpc = await mcpRpc(url, 'tools/call', { name: cleanName, arguments: args || {} }, send);
     if (rpc.error) {
-      return { status: 502, body: { error: String(rpc.error.message || 'Zapier tool error.') } };
+      return { status: 502, body: { error: 'Zapier tool reported an error. Review the tool connection.' } };
     }
     return { status: 200, body: { tool: cleanName, result: rpc.result ?? null } };
   } catch (err) {
     return {
       status: 502,
-      body: { error: err instanceof Error ? err.message : 'Unable to execute Zapier MCP tool.' },
+      body: { error: 'Unable to execute Zapier MCP tool. Check the connection securely.' },
     };
   }
 }

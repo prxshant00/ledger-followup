@@ -1,4 +1,5 @@
 import type { AppDatabase } from './db.js';
+import { escapeSpreadsheetCell } from './csv.js';
 export function leadReport(db:AppDatabase,b:number,period:'week'|'month',now=new Date()) {
   const end=now.toISOString();
   const start=new Date(now.getTime()-(period==='week'?7:30)*86400000).toISOString();
@@ -15,12 +16,7 @@ export function leadReport(db:AppDatabase,b:number,period:'week'|'month',now=new
   const due=Number((db.prepare("SELECT COUNT(*) n FROM pilot_leads WHERE business_id=? AND converted=0 AND due_at<=? AND stage NOT IN ('won','lost','quoted')").get(b,end) as any).n);
   return {period,start,end,total:rows.length,stages,sources:Object.values(sources).sort((a,b)=>b.total-a.total),followUpsSent:sent,dueNow:due,rows:rows.map(r=>({id:r.id,name:r.name,service:r.service,source:r.source,stage:['won','lost'].includes(r.status)?r.status:r.stage,createdAt:r.created_at}))};
 }
-function cell(value:unknown) {
-  let s=String(value??'');
-  if(/^[\s]*[=+\-@\t\r]/.test(s)) s="'"+s;
-  return '"'+s.replaceAll('"','""')+'"';
-}
 export function leadReportCsv(report:ReturnType<typeof leadReport>) {
-  return [['Enquiry ID','Customer','Service','Source','Stage','Created at'],...report.rows.map(r=>[r.id,r.name,r.service,r.source,r.stage,r.createdAt])].map(r=>r.map(cell).join(',')).join('\r\n');
+  return [['Enquiry ID','Customer','Service','Source','Stage','Created at'],...report.rows.map(r=>[r.id,r.name,r.service,r.source,r.stage,r.createdAt])].map(r=>r.map(escapeSpreadsheetCell).join(',')).join('\r\n');
 }
 

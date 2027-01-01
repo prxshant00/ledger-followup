@@ -1,6 +1,7 @@
 import type { AppDatabase } from './db.js';
 import { logQuoteEvent } from './db.js';
-import { isValidEmail, normalizeEmail } from './csv.js';
+import { isValidEmail, normalizeEmail, findDuplicateQuote } from './csv.js';
+import { fireQuoteWorkflow } from './pilot-workflows.js';
 import { digest, emitPilotEvent, iso, recordReply, stopContact, pilotNotice } from './pilot-core.js';
 
 const stages = ['new','contacted','quoted','follow_up_required','won','lost'] as const;
@@ -57,6 +58,7 @@ export function createLead(db:AppDatabase,b:number,v:any):Result {
   pilotNotice(db,b,'new_enquiry',String(id),id);
   if(v.hot) emitPilotEvent(db,b,'hot_lead',{leadId:id});
   if(due) emitPilotEvent(db,b,'follow_up_scheduled',{leadId:id,dueAt:due});
+  fireQuoteWorkflow(db,b,id,'lead_created');
   return {status:201,body:present(find(db,b,id))};
 }
 export function updateLead(db:AppDatabase,b:number,id:number,v:any):Result {
@@ -70,6 +72,9 @@ export function updateLead(db:AppDatabase,b:number,id:number,v:any):Result {
   if ('quoteValue' in v && v.stage!=='quoted') return bad('Quote value requires the quoted stage.');
   if (v.stage==='quoted' && !r.converted && !('quoteValue' in v)) return bad('Quote value is required when converting an enquiry.');
   if ('email' in v && normalizeEmail(v.email)!==r.email && !('consent' in v)) v={...v,consent:false};
+  if (v.stage==='quoted' && !r.converted && findDuplicateQuote(db,b,
+    'email' in v?normalizeEmail(v.email):r.email,'phone' in v?v.phone:r.phone,iso().slice(0,10),v.service ?? r.service,id))
+    return bad('A matching quote already exists.',409);
   const at=iso();
   const fields:Record<string,string>={name:'name',email:'email',phone:'phone',service:'service',source:'source',details:'notes',consent:'consent'};
   for (const [key,col] of Object.entries(fields)) if(key in v) {
@@ -93,8 +98,9 @@ export function updateLead(db:AppDatabase,b:number,id:number,v:any):Result {
     const status=stage==='won'?'won':stage==='lost'?'lost':stage==='quoted'||['won','lost'].includes(r.status)?'open':r.status;
     db.prepare('UPDATE quotes SET status=?,updated_at=? WHERE business_id=? AND id=?').run(status,at,b,id);
     logQuoteEvent(db,b,id,'status_changed','Enquiry moved to '+stage.replaceAll('_',' '),at);
-    if(stage==='won') emitPilotEvent(db,b,'won',{leadId:id});
+    if(stage==='won') { emitPilotEvent(db,b,'won',{leadId:id}); fireQuoteWorkflow(db,b,id,'quote_won'); }
   }
+  if (stage==='quoted' && !r.converted) fireQuoteWorkflow(db,b,id,'quote_created');
   if(v.hot && !r.hot) emitPilotEvent(db,b,'hot_lead',{leadId:id});
   if ('dueAt' in v && due && !terminal) logQuoteEvent(db,b,id,'followup_scheduled','Follow-up scheduled for '+due,at);
   if ('dueAt' in v && due && !terminal) emitPilotEvent(db,b,'follow_up_scheduled',{leadId:id,dueAt:due});

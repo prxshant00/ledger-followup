@@ -3,6 +3,8 @@ import type { AppDatabase } from './db.js';
 import { logQuoteEvent } from './db.js';
 import { triggerWorkflowsForEvent } from './workflowEngine.js';
 import { getNowIso } from './time.js';
+import { isPilot } from './pilot-mode.js';
+import { fireQuoteWorkflow } from './pilot-workflows.js';
 
 export function normalizeEmail(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -21,7 +23,14 @@ export function normalizePhone(raw: string | null | undefined): string | null {
 }
 
 export function isValidEmail(email: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  // Accept conventional single-mailbox addresses only, never address lists or
+  // display-name/header syntax that an SMTP parser could reinterpret.
+  if (typeof email!=='string' || email.length>254) return false;
+  const [local,domain,...extra]=email.split('@');
+  return extra.length===0 && !!local && local.length<=64 && !!domain &&
+    /^[A-Za-z0-9.!#$%&'*+\/=?^_`{|}~-]+$/.test(local) &&
+    !local.startsWith('.') && !local.endsWith('.') && !local.includes('..') &&
+    /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(domain);
 }
 
 export function isValidPhone(phone: string): boolean {
@@ -45,6 +54,26 @@ export function buildDedupKey(
   const contactKey = email ? `e:${email}` : `p:${phone ?? ''}`;
   const serviceKey = service.trim().toLowerCase().replace(/\s+/g, ' ');
   return `${contactKey}|${quoteDate}|${serviceKey}`;
+}
+
+// Spreadsheet programs treat leading formula characters (including whitespace) as executable.
+export function escapeSpreadsheetCell(value: unknown): string {
+  let text = String(value ?? '');
+  if (typeof value === 'string' && /^[\s\uFEFF]*[=+\-@\t\r\n]/.test(text)) text = "'" + text;
+  return '"' + text.replaceAll('"', '""') + '"';
+}
+
+// A converted enquiry keeps its original intake key. Check actual quote fields too so
+// a conversion, older stale key or phone formatting cannot bypass duplicate detection.
+export function findDuplicateQuote(
+  db: AppDatabase, businessId: number, email: string | null, phone: string | null,
+  quoteDate: string, service: string, excludeId = 0
+): { id: number } | undefined {
+  const key = buildDedupKey(normalizeEmail(email), normalizePhone(phone), quoteDate, service);
+  const rows = db.prepare(
+    'SELECT id,email,phone,quote_date,service FROM pilot_visible_quotes WHERE business_id=? AND quote_date=? AND id<>?'
+  ).all(businessId, quoteDate, excludeId) as Array<{id:number;email:string|null;phone:string|null;quote_date:string;service:string}>;
+  return rows.find(row => buildDedupKey(normalizeEmail(row.email), normalizePhone(row.phone), row.quote_date, row.service) === key);
 }
 
 export function parseCsvMatrix(csvText: string): string[][] {
@@ -284,7 +313,12 @@ export function importQuotesFromCsv(
     }
 
     const dedupKey = buildDedupKey(email, phone, quoteDate, service);
-    const existing = findExistingStmt.get(businessId, dedupKey) as any;
+    const duplicate=isPilot(db) ? findDuplicateQuote(db,businessId,email,phone,quoteDate,service) : undefined;
+    const existing=(duplicate ? db.prepare('SELECT * FROM quotes WHERE id=? AND business_id=?').get(duplicate.id,businessId) : findExistingStmt.get(businessId, dedupKey)) as any;
+    if (isPilot(db) && existing && !duplicate) {
+      errors.push({row:rowNum,name,reasons:['A historic duplicate key conflicts with this contact. Review the existing quote before importing.']});
+      continue;
+    }
 
     if (existing) {
       const nextStatus: QuoteStatus =
@@ -348,6 +382,7 @@ export function importQuotesFromCsv(
         summary: `CSV quote "${name}" (${service}, value ${value}) validated and queued.`,
         context: { name, service, value, status, consent },
       });
+      if (isPilot(db)) fireQuoteWorkflow(db,businessId,quoteId,'quote_created');
       inserted++;
     }
   }

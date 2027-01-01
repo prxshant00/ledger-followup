@@ -50,7 +50,7 @@ function derive(password: string, salt = crypto.randomBytes(16).toString('hex'))
 }
 async function matches(password: string, stored?: string) {
   const candidate = await derive(password, stored?.split(':')[0]);
-  return !!stored && crypto.timingSafeEqual(Buffer.from(candidate), Buffer.from(stored));
+  return !!stored && candidate.length===stored.length && crypto.timingSafeEqual(Buffer.from(candidate), Buffer.from(stored));
 }
 
 function endSession(db: AppDatabase, req: Request) {
@@ -161,7 +161,7 @@ export function installSignIn(app: Express, db: AppDatabase) {
   });
   app.post('/api/pilot/login', (req, res) => {
     if (!originAllowed(req)) return fail(res, 403, 'Invalid origin.');
-    if (!limit(db, 'login:' + clientIp(req), 10, 300))
+    if (!limit(db, 'login:' + clientIp(req), 10, 300) || !limit(db,'admin-login-global',60,300))
       return fail(res, 429, 'Too many attempts. Try again later.');
     const password = process.env.LEDGER_ADMIN_PASSWORD || '';
     if (!configured()) return fail(res, 503, 'Administrator password is not configured.');
@@ -182,7 +182,7 @@ export function installSignIn(app: Express, db: AppDatabase) {
   });
   app.post(['/api/client/login', '/api/client/activate', '/api/client/password'], (req, res, next) => {
     if (!originAllowed(req)) return fail(res, 403, 'Invalid origin.');
-    if (!limit(db, 'client-auth:' + clientIp(req), 20, 300))
+    if (!limit(db, 'client-auth:' + clientIp(req), 20, 300) || !limit(db,'client-auth-global',120,300))
       return fail(res, 429, 'Too many attempts. Try again later.');
     if (!configured()) return fail(res, 503, 'Workspace sign-in is unavailable.');
     next();
