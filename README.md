@@ -1,10 +1,17 @@
-# Ledger · Managed business workspaces
+# Ledger · Revenue recovery for service businesses
 
-Ledger is a managed enquiry and quote follow-up workspace for UK trade businesses. Use **Enquiries** to capture missed calls, assign an owner, schedule a callback or reviewed email, record replies and convert an enquiry into a quote. The inbox includes activity history and rolling 7- and 30-day reporting with CSV export.
+Ledger is a focused revenue recovery workspace for quote-driven service businesses. Keep your existing lead sources and quoting tools: capture enquiries and open estimates, use the **Recovery Desk** to find records that need action, and run a fixed-cohort **14-day recovery pilot** to compare recorded outcomes with the starting audit. Use **Enquiries** to assign owners, plan callbacks, record replies, and convert enquiries to quotes. Actual quote values and observed win transitions are reported as estimates and evidence, never guaranteed recovered revenue.
 
 One administrator manages all businesses. You can run Ledger entirely as an agency or invite individual clients into their own business. Each client login and each business API key has access to one business. There is no public registration or subscription billing.
 
 Ledger uses React, Vite, Express and SQLite. The app owns scheduling and email delivery. n8n and Zapier submit records or consume signed events through the API. They must not send customer follow-ups.
+
+## Try the product safely
+
+- In an administrator session, select **Add Business → Open safe demo workspace → Open Recovery Desk**. This isolated fictional workspace contains a missed-call reminder and two quote cases with recorded estimated value. Demo workspaces cannot enable live delivery and their values are excluded from real portfolio totals.
+- Start a **14-day recovery pilot**, work the daily review queue, record quote outcomes, and finish to freeze an aggregate-only report. New arrivals keep flowing into the desk but never inflate the starting cohort.
+- For a real client, download the quote CSV template and **Preview import** before confirming valid rows. Preview writes nothing; mismatched currencies, invalid contacts and stale consent are handled safely. Configure a real intake source only with client authorization.
+- [Pilot launch and validation guide](PILOT_LAUNCH.md) · [Recovery Desk playbook](RECOVERY_DESK_PLAYBOOK.md) · [Production readiness and remaining launch gates](PRODUCTION_READINESS.md).
 
 ## Current safeguards
 
@@ -29,7 +36,8 @@ Ledger uses React, Vite, Express and SQLite. The app owns scheduling and email d
 | --- | --- | --- |
 | Capture and assign enquiries, schedule follow-ups, record replies, opt-outs and notes | Own business | All businesses |
 | Convert enquiries to quotes, review conversations and mark outcomes | Own business | All businesses |
-| View drafts and export enquiry and monthly reports | Own business | All businesses |
+| View drafts, Recovery Desk and recovery pilot evidence; export reports | Own business | All businesses |
+| Start and finish a recovery pilot; import quote CSV | No | Yes |
 | Approve emails, run the scheduler, change delivery or automation settings | No | Yes |
 | Manage client accounts, API keys, AI assistance, webhooks and businesses | No | Yes |
 
@@ -37,7 +45,7 @@ All members of a business can read its customer and conversation history, includ
 
 ### Existing installations
 
-Back up the database and preserve the master key before updating. Start with live sending off. The app adds the account and session tables, a delivery provider column and a trigger that blocks pending sends for closed quotes or withdrawn consent. Existing businesses require no new accounts. Test with a fictional customer and a separate browser profile for the client. Confirm that signing out, resetting access and removing the client work before enabling customer delivery. Use the restore command below to disable old credentials and pending work on the restored copy.
+Back up the database and preserve the master key before updating. Start with live sending off. The app adds account/session tables, delivery safeguards and additive recovery pilot tables; existing business and quote records are retained. Existing businesses require no new accounts. Test with a fictional customer and a separate browser profile for the client. Confirm that signing out, resetting access and removing the client work before enabling customer delivery. Use the restore command below to disable old credentials and pending work on the restored copy.
 
 ## Local setup
 

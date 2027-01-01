@@ -266,6 +266,7 @@ export interface CsvImportResult {
   updated: number;
   rejected: number;
   errors: CsvImportRowError[];
+  warnings?:CsvImportRowError[];
 }
 
 export interface DashboardMetrics {

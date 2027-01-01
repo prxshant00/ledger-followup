@@ -5,6 +5,7 @@ import { triggerWorkflowsForEvent } from './workflowEngine.js';
 import { getNowIso } from './time.js';
 import { isPilot } from './pilot-mode.js';
 import { fireQuoteWorkflow } from './pilot-workflows.js';
+import {currencyForTimeZone} from '../shared/currency.js';
 
 export function normalizeEmail(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -14,7 +15,7 @@ export function normalizeEmail(raw: string | null | undefined): string | null {
 
 export function normalizePhone(raw: string | null | undefined): string | null {
   if (!raw) return null;
-  const trimmed = raw.trim();
+  const trimmed = raw.trim().replace(/^'(?=\+\d)/,'');
   if (!trimmed) return null;
   const hasPlus = trimmed.startsWith('+');
   const digits = trimmed.replace(/\D/g, '');
@@ -177,12 +178,28 @@ const HEADER_ALIASES: Record<string, string> = {
   channel: 'preferredchannel',
 };
 
+export const quoteCsvHeader='name,phone,email,service,quote date,value,status,consent,preferred channel';
+/** Accept numeric values in the workspace currency and English decimal
+ * notation. Reject mismatched symbols and ambiguous locale separators. */
+function parseWorkspaceAmount(raw:string,currency:string):number{
+  let input=raw.trim();
+  const prefixes:Record<string,string[]>={GBP:['GBP','£'],EUR:['EUR','€'],INR:['INR','₹'],USD:['USD','$'],AUD:['AUD','A$','$']};
+  for(const prefix of prefixes[currency]??[]){
+    if(input.startsWith(prefix)){input=input.slice(prefix.length).trim();break;}
+  }
+  const western=/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/;
+  const indian=/^\d{1,3}(?:,\d{2})*,\d{3}(?:\.\d{1,2})?$/;
+  if(!western.test(input)&&!(currency==='INR'&&indian.test(input)))return NaN;
+  return Number(input.replaceAll(',',''));
+}
 export function importQuotesFromCsv(
   db: AppDatabase,
   businessId: number,
-  csvText: string
+  csvText: string,
+  options:{preview?:boolean}={}
 ): CsvImportResult {
   const matrix = parseCsvMatrix(csvText);
+  if(isPilot(db)&&matrix.length>5001)return {totalRows:matrix.length-1,inserted:0,updated:0,rejected:matrix.length-1,errors:[{row:1,name:'(file)',reasons:['Import at most 5,000 quotes at a time.']}]};
   if (matrix.length < 2) {
     return {
       totalRows: 0,
@@ -232,7 +249,10 @@ export function importQuotesFromCsv(
   };
 
   const nowIso = getNowIso(db);
+  const pilot=isPilot(db);
+  const currency=currencyForTimeZone(String(db.prepare('SELECT time_zone FROM businesses WHERE id=?').get(businessId)?.time_zone??'UTC'));
   const errors: CsvImportRowError[] = [];
+  const warnings: CsvImportRowError[]=[];
   let inserted = 0;
   let updated = 0;
   const dataRows = matrix.slice(1);
@@ -287,9 +307,9 @@ export function importQuotesFromCsv(
       reasons.push(`Invalid quote date "${quoteDate}" (expected YYYY-MM-DD).`);
     }
 
-    const value = Number(rawValue);
-    if (rawValue === '' || !Number.isFinite(value) || value < 0) {
-      reasons.push(`Invalid quote value "${getCell(row, 'value')}" (must be a non-negative number).`);
+    const value=pilot?parseWorkspaceAmount(getCell(row,'value'),currency):Number(rawValue);
+    if(rawValue===''||!Number.isFinite(value)||value<0||(pilot&&value>100000000)){
+      reasons.push(pilot?`Invalid quote value "${getCell(row,'value')}" (use ${currency} with a decimal point, maximum 100,000,000; no currency conversion).`:`Invalid quote value "${getCell(row,'value')}" (must be a non-negative number).`);
     }
 
     const status = parseStatus(rawStatus);
@@ -302,6 +322,7 @@ export function importQuotesFromCsv(
       reasons.push(`Invalid consent "${rawConsent}" (expected yes/no or true/false).`);
     }
 
+    if(pilot&&consent===true&&!email)reasons.push('Email follow-up permission requires a valid email address.');
     const preferredChannel = parsePreferredChannel(rawChannel);
     if (!preferredChannel) {
       reasons.push(`Invalid preferred channel "${rawChannel}" (allowed: email, sms, auto).`);
@@ -324,14 +345,19 @@ export function importQuotesFromCsv(
       const nextStatus: QuoteStatus =
         existing.status !== 'open' && status === 'open' ? existing.status : status;
 
+      // A stale spreadsheet must never grant permission that is not present
+      // on the current record, or carry permission over a changed contact.
+      const emailNext=email??existing.email,phoneNext=phone??existing.phone;
+      const nextConsent=consent&&(!pilot||(existing.consent===1&&emailNext===existing.email&&phoneNext===existing.phone));
+      if(pilot&&consent&&!nextConsent)warnings.push({row:rowNum,name,reasons:['Email permission kept off. Review and document fresh permission on the individual quote before enabling it.']});
       updateStmt.run(
         name,
-        phone ?? existing.phone,
-        email ?? existing.email,
+        phoneNext,
+        emailNext,
         service,
         value,
         nextStatus,
-        consent ? 1 : 0,
+        nextConsent ? 1 : 0,
         preferredChannel,
         nowIso,
         existing.id,
@@ -375,14 +401,14 @@ export function importQuotesFromCsv(
         `Imported from CSV (${status}, consent: ${consent ? 'yes' : 'no'}, preferred: ${preferredChannel})`,
         nowIso
       );
-      triggerWorkflowsForEvent(db, {
+      if(!options.preview)triggerWorkflowsForEvent(db, {
         businessId,
         trigger: 'quote_ingested',
         quoteId,
         summary: `CSV quote "${name}" (${service}, value ${value}) validated and queued.`,
         context: { name, service, value, status, consent },
       });
-      if (isPilot(db)) fireQuoteWorkflow(db,businessId,quoteId,'quote_created');
+      if (!options.preview&&isPilot(db)) fireQuoteWorkflow(db,businessId,quoteId,'quote_created');
       inserted++;
     }
   }
@@ -393,5 +419,6 @@ export function importQuotesFromCsv(
     updated,
     rejected: errors.length,
     errors,
+    ...(warnings.length?{warnings}:{}),
   };
 }

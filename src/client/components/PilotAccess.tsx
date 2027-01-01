@@ -21,7 +21,7 @@ export function PilotLogout({compact=false}:{compact?:boolean}) {
   return <button type="button" className="text-sm font-medium text-[var(--muted)] hover:text-[var(--brand)]" onClick={onOut}>Sign out</button>;
 }
 type Approval={id:number;quoteId:number;state:string;payload:{to:string;subject:string;body:string}};
-type Status={aiConfigured?:boolean;aiModel?:string;webhookHosts?:string[];live:boolean;notifyNew:boolean;notifyDue:boolean;ready:boolean;webhookUrl:string;audienceId:string;keys:Array<{id:number;revoked:number}>;events:Array<{id:string;type:string;state:string}>};
+type Status={sample?:boolean;aiConfigured?:boolean;aiModel?:string;webhookHosts?:string[];live:boolean;notifyNew:boolean;notifyDue:boolean;ready:boolean;webhookUrl:string;audienceId:string;keys:Array<{id:number;revoked:number}>;events:Array<{id:string;type:string;state:string}>};
 export function PilotPanel({businessId,section}:{businessId:number;section:'approvals'|'integrations'|'settings'}) {
   const [status,setStatus]=useState<Status|null>(null);
   const [approvals,setApprovals]=useState<Approval[]>([]);
@@ -66,7 +66,7 @@ export function PilotPanel({businessId,section}:{businessId:number;section:'appr
     </div>}
     {section==='settings' && <>
       <p className="text-sm text-[var(--muted)]">The app schedules email. Every customer message requires approval. Live mode also requires the server configuration.</p>
-      <p className="text-sm">{status?.ready?'Live configuration is available.':'Live configuration is incomplete.'}</p>
+      <p className="text-sm">{status?.sample?'Fictional demo workspace. Live delivery is permanently disabled.':status?.ready?'Live configuration is available.':'Live configuration is incomplete.'}</p>
       <form className="space-y-2" onSubmit={e=>{e.preventDefault();void action(async()=>{await call(base+'/notifications',{newEnquiry:notifyNew,followUpDue:notifyDue});setNotice('Notification preferences saved.');});}}>
         <h3 className="font-semibold">Business notifications</h3>
         <p className="text-sm text-[var(--muted)]">Alerts appear in the workspace. Owner email alerts require a live Resend connection.</p>

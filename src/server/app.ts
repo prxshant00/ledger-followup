@@ -1,6 +1,8 @@
 import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { installPilot } from './pilot-routes.js';
+import { currencyForTimeZone } from '../shared/currency.js';
+import {quoteCsvHeader} from './csv.js';
 import { quoteEditVersion } from '../shared/quote-edit.js';
 import { markPilot } from './pilot-mode.js';
 import { fireQuoteWorkflow } from './pilot-workflows.js';
@@ -564,6 +566,7 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
         name: biz.name,
         timeZone: biz.timeZone,
         isPaused: biz.isPaused,
+        isSample:biz.isSample,
         dueToday,
         openQuotes,
         openAlerts,
@@ -572,15 +575,26 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
         wonValue: Number(wonRow.total ?? 0),
       };
     });
+    // Sample workspaces and differing currency conventions must never inflate
+    // the real business portfolio's apparent results.
+    const real=items.filter(b=>!b.isSample);
+    const currencies=new Map<string,number>();
+    for(const b of real){
+      const currency=currencyForTimeZone(b.timeZone);
+      currencies.set(currency,(currencies.get(currency)??0)+b.wonValue);
+    }
+    const wonByCurrency=Array.from(currencies,([currency,value])=>({currency,value:Math.round(value*100)/100})).sort((a,b)=>a.currency.localeCompare(b.currency));
     res.json({
       totals: {
-        businesses: items.length,
-        dueToday: items.reduce((a, b) => a + b.dueToday, 0),
-        openQuotes: items.reduce((a, b) => a + b.openQuotes, 0),
-        openAlerts: items.reduce((a, b) => a + b.openAlerts, 0),
-        sentTotal: items.reduce((a, b) => a + b.sentTotal, 0),
-        wonCount: items.reduce((a, b) => a + b.wonCount, 0),
-        wonValue: items.reduce((a, b) => a + b.wonValue, 0),
+        businesses: real.length,
+        sampleBusinesses:items.length-real.length,
+        dueToday: real.reduce((a, b) => a + b.dueToday, 0),
+        openQuotes: real.reduce((a, b) => a + b.openQuotes, 0),
+        openAlerts: real.reduce((a, b) => a + b.openAlerts, 0),
+        sentTotal: real.reduce((a, b) => a + b.sentTotal, 0),
+        wonCount: real.reduce((a, b) => a + b.wonCount, 0),
+        wonValue:wonByCurrency.length>1?null:wonByCurrency[0]?.value??0,
+        wonByCurrency,
       },
       businesses: items,
     });
@@ -1992,15 +2006,19 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
     res.json({ ok: true });
   });
 
-  app.get('/api/businesses/:id/quotes/sample-csv', (_req, res) => {
-    const samplePath = path.resolve(process.cwd(), 'data', 'sample-quotes.csv');
-    if (fs.existsSync(samplePath)) {
-      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="sample-quotes.csv"');
-      res.send(fs.readFileSync(samplePath, 'utf-8'));
-      return;
+  app.get('/api/businesses/:id/quotes/sample-csv', (req, res) => {
+    const business=getBusinessById(db,Number(req.params.id));
+    if(!business)return res.status(404).json({error:'Business not found.'});
+    // Always available in a clean release. Real workspaces get a blank import
+    // template, never fictional customer records from a local file.
+    if(!options.pilot){
+      const samplePath=path.resolve(process.cwd(),'data','sample-quotes.csv');
+      if(fs.existsSync(samplePath)){res.set('Content-Disposition','attachment; filename="sample-quotes.csv"');return res.type('text/csv').send(fs.readFileSync(samplePath,'utf-8'));}
     }
-    res.status(404).json({ error: 'Sample CSV not found.' });
+    const example=business.isSample?'\r\nDemo import, ,template@example.test,Sample service,'+getLocalDateAndTime(new Date(),business.timeZone).dateStr+',250,open,no,email':'';
+    res.set('Content-Disposition','attachment; filename="ledger-quote-template.csv"');
+    res.set('Cache-Control','no-store');
+    return res.type('text/csv').send(quoteCsvHeader+example+'\r\n');
   });
 
   app.get('/api/businesses/:id/quotes/export-csv', (req, res) => {
@@ -2043,7 +2061,21 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
       res.status(400).json({ error: 'CSV content is empty.' });
       return;
     }
-    res.json(importQuotesFromCsv(db, id, csvText));
+    if(req.body?.preview!==undefined&&typeof req.body.preview!=='boolean')return res.status(400).json({error:'Preview flag must be boolean.'});
+    const preview=req.body?.preview===true;
+    // Preview uses the actual import's duplicate/validation logic, rolls back
+    // all row changes, and skips workflow execution. Commit is transactional.
+    if(!options.pilot&&!preview)return res.json(importQuotesFromCsv(db,id,csvText));
+    res.set('Cache-Control','no-store');
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const result=importQuotesFromCsv(db,id,csvText,{preview});
+      db.exec(preview?'ROLLBACK':'COMMIT');
+      res.json(result);
+    }catch{
+      db.exec('ROLLBACK');
+      res.status(400).json({error:'Import could not be completed. No changes were saved.'});
+    }
   });
 
   app.get('/api/businesses/:id/quotes/:quoteId/history', (req, res) => {

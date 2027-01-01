@@ -30,6 +30,19 @@ export function initPilot(db: AppDatabase) {
     'CREATE VIEW IF NOT EXISTS pilot_visible_quotes AS SELECT q.* FROM quotes q WHERE NOT EXISTS (SELECT 1 FROM pilot_leads l WHERE l.quote_id=q.id AND l.converted=0);' +
     'CREATE TABLE IF NOT EXISTS pilot_provider_events (id TEXT PRIMARY KEY, state TEXT NOT NULL, created_at TEXT NOT NULL);'
   );
+  // Demonstration workspaces may never enter live dispatch, regardless of
+  // global provider configuration or a caller bypassing the workspace UI.
+  db.exec(`UPDATE pilot_settings SET live=0
+    WHERE live=1 AND business_id IN (SELECT id FROM businesses WHERE is_sample=1);
+    CREATE TRIGGER IF NOT EXISTS pilot_sample_no_live_insert BEFORE INSERT ON pilot_settings
+      WHEN NEW.live=1 AND EXISTS(SELECT 1 FROM businesses WHERE id=NEW.business_id AND is_sample=1)
+      BEGIN SELECT RAISE(ABORT,'Demo workspace cannot enable live delivery'); END;
+    CREATE TRIGGER IF NOT EXISTS pilot_sample_no_live_update BEFORE UPDATE OF live,business_id ON pilot_settings
+      WHEN NEW.live=1 AND EXISTS(SELECT 1 FROM businesses WHERE id=NEW.business_id AND is_sample=1)
+      BEGIN SELECT RAISE(ABORT,'Demo workspace cannot enable live delivery'); END;
+    CREATE TRIGGER IF NOT EXISTS pilot_sample_no_turn_live AFTER UPDATE OF is_sample ON businesses
+      WHEN NEW.is_sample=1 AND OLD.is_sample<>NEW.is_sample
+      BEGIN UPDATE pilot_settings SET live=0 WHERE business_id=NEW.id; END;`);
   // Revenue evidence is captured at a real status transition, not inferred from
   // mutable quote dates, updated_at or historical records inserted as already won.
   // Snapshot at most the latest transition per quote; no customer details are copied.

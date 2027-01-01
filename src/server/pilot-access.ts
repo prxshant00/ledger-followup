@@ -117,6 +117,7 @@ type Client = {
   email: string;
   timeZone: string;
   paused: number;
+  sample: number;
   live: number;
 };
 function currentClient(db: AppDatabase, req: Request) {
@@ -124,7 +125,7 @@ function currentClient(db: AppDatabase, req: Request) {
   return db
     .prepare(
       `SELECT m.id,m.email,m.business_id AS businessId,b.name AS businessName,
-    b.time_zone AS timeZone,b.is_paused AS paused,COALESCE(p.live,0) AS live
+    b.time_zone AS timeZone,b.is_paused AS paused,b.is_sample AS sample,COALESCE(p.live,0) AS live
     FROM client_sessions s JOIN client_members m ON m.id=s.member_id
     JOIN businesses b ON b.id=m.business_id LEFT JOIN pilot_settings p ON p.business_id=b.id
     WHERE s.hash=? AND s.expires>? AND m.password_hash IS NOT NULL`
@@ -145,7 +146,7 @@ function clientCanAccess(req: Request, businessId: number) {
   if (!match || match[2] !== String(businessId)) return false;
   const path = match[3];
   if (match[1]) {
-    if (req.method === 'GET') return /^\/(leads|leads\/[1-9]\d*\/timeline|lead-report|recovery-desk|approvals)$/.test(path);
+    if (req.method === 'GET') return /^\/(leads|leads\/[1-9]\d*\/timeline|lead-report|recovery-desk|recovery-sprints|recovery-sprints\/[1-9]\d*|approvals)$/.test(path);
     if (req.method === 'PATCH') return /^\/leads\/[1-9]\d*$/.test(path);
     if (req.method === 'POST')
       return /^\/(leads|leads\/[1-9]\d*\/(reply|opt-out|note|manual-callback)|quotes\/[1-9]\d*\/(reply|opt-out))$/.test(path);
@@ -197,7 +198,7 @@ export function installSignIn(app: Express, db: AppDatabase) {
       authenticated: admin || !!client,
       configured: configured(),
       role: client ? 'client' : admin ? 'admin' : null,
-      client: client ? { ...client, live: !!client.live && liveReady(), paused: !!client.paused } : null,
+      client: client ? { ...client, live: !client.sample && !!client.live && liveReady(), paused: !!client.paused, sample:!!client.sample } : null,
     });
   });
   app.post('/api/pilot/login', (req, res) => {

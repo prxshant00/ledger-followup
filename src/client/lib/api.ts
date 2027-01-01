@@ -43,17 +43,20 @@ export const api = {
     request<{
       totals: {
         businesses: number;
+        sampleBusinesses:number;
         dueToday: number;
         openQuotes: number;
         openAlerts: number;
         sentTotal: number;
         wonCount: number;
-        wonValue: number;
+        wonValue: number|null;
+        wonByCurrency:Array<{currency:string;value:number}>;
       };
       businesses: Array<{
         id: number;
         name: string;
         timeZone: string;
+        isSample:boolean;
         isPaused: boolean;
         dueToday: number;
         openQuotes: number;
@@ -180,10 +183,10 @@ export const api = {
     request<{ ok: boolean }>(`/api/businesses/${businessId}/quotes/${quoteId}`, {
       method: 'DELETE',
     }),
-  importCsv: (businessId: number, csvText: string) =>
+  importCsv: (businessId: number, csvText: string, preview=false) =>
     request<CsvImportResult>(`/api/businesses/${businessId}/quotes/import`, {
       method: 'POST',
-      body: JSON.stringify({ csvText }),
+      body: JSON.stringify({ csvText,preview }),
     }),
   getQuoteHistory: (businessId: number, quoteId: number) =>
     request<QuoteEvent[]>(`/api/businesses/${businessId}/quotes/${quoteId}/history`),

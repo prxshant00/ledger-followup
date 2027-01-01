@@ -19,7 +19,7 @@ import type { Business, ChannelPreference, CsvImportResult, Quote, QuoteEvent, Q
 import { api } from '../lib/api';
 import { quoteEditChanges, quoteEditVersion } from '../../shared/quote-edit';
 import { SpotlightCard } from './SpotlightCard';
-import { formatMoney } from '../lib/format';
+import { currencyForTimeZone,formatMoney } from '../lib/format';
 
 interface QuotesViewProps {
   business: Business;
@@ -49,6 +49,8 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
   const [csvText, setCsvText] = useState('');
   const [importResult, setImportResult] = useState<CsvImportResult | null>(null);
   const [importError, setImportError] = useState('');
+  const [previewSource,setPreviewSource]=useState<string|null>(null);
+  const [importBusy,setImportBusy]=useState(false);
   const [expandedQuoteId, setExpandedQuoteId] = useState<number | null>(null);
   const [historyMap, setHistoryMap] = useState<Record<number, QuoteEvent[]>>({});
 
@@ -104,29 +106,31 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
     }
   };
 
+  const updateCsv=(text:string)=>{setCsvText(text);setPreviewSource(null);setImportResult(null);setImportError('');};
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => setCsvText(String(reader.result ?? ''));
+    const file=e.target.files?.[0];if(!file)return;
+    const reader=new FileReader();reader.onload=()=>updateCsv(String(reader.result??''));
+    reader.onerror=()=>setImportError('Could not read this CSV file.');
     reader.readAsText(file);
   };
-
-  const handleImportSubmit = async () => {
+  const handleImportSubmit = async (preview:boolean) => {
+    if(importBusy)return;
     setImportError('');
-    setImportResult(null);
-    if (!csvText.trim()) {
-      setImportError('Paste CSV text or choose a file first.');
-      return;
-    }
-    try {
-      const result = await api.importCsv(business.id, csvText);
+    if(!csvText.trim()){setImportError('Paste CSV text or choose a file first.');return;}
+    if(!preview&&previewSource!==csvText){setImportError('Preview the current CSV before importing.');return;}
+    setImportBusy(true);
+    if(preview){setPreviewSource(null);setImportResult(null);}
+    try{
+      const result=await api.importCsv(business.id,csvText,preview);
       setImportResult(result);
-      notify(`Imported ${result.inserted} new, updated ${result.updated}, rejected ${result.rejected}.`);
-      await onRefresh();
-    } catch (err) {
-      setImportError(err instanceof Error ? err.message : 'Import failed.');
-    }
+      if(preview)setPreviewSource(csvText);
+      else {
+        setPreviewSource(null);
+        notify(`Imported ${result.inserted} new, updated ${result.updated}, rejected ${result.rejected}.`);
+        await onRefresh();
+      }
+    }catch(err){setImportError(err instanceof Error?err.message:'Import failed.');}
+    finally{setImportBusy(false);}
   };
 
   const handleCreateQuote = async (e: React.FormEvent) => {
@@ -294,42 +298,48 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
             <div>
               <h2 className="text-base font-semibold">Import Quotes from CSV</h2>
               <p className="text-xs text-[var(--muted)]">
-                Columns: name, phone, email, service, quote date, value, status, consent, preferred channel
+                Columns: name, phone, email, service, quote date, value, status, consent, preferred channel. Use {currencyForTimeZone(business.timeZone)} amounts with decimal points and yes/no consent. Preview before importing.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
               <a href={`/api/businesses/${business.id}/quotes/sample-csv`} className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-xs font-medium hover:border-[var(--brand)]">
-                <Download className="h-3.5 w-3.5" aria-hidden="true" /> Sample CSV
+                <Download className="h-3.5 w-3.5" aria-hidden="true" /> CSV template
               </a>
               <label className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-xs font-medium hover:border-[var(--brand)]">
                 <Upload className="h-3.5 w-3.5 text-[var(--brand)]" aria-hidden="true" /> Choose File
-                <input type="file" accept=".csv,text/csv" onChange={handleFileUpload} className="sr-only" />
+                <input type="file" accept=".csv,text/csv" onChange={handleFileUpload} disabled={importBusy} className="sr-only" />
               </label>
             </div>
           </div>
-          <textarea value={csvText} onChange={(e) => setCsvText(e.target.value)} rows={5} placeholder="Paste CSV content here or choose a file..." className="w-full rounded-lg border border-[var(--field-border)] p-3 font-mono text-xs" />
+          <textarea aria-label="Quote CSV content" value={csvText} disabled={importBusy} onChange={(e) => updateCsv(e.target.value)} rows={5} placeholder="Paste CSV content here or choose a file..." className="w-full rounded-lg border border-[var(--field-border)] p-3 font-mono text-xs" />
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={handleImportSubmit} className="min-h-[42px] rounded-lg bg-[var(--brand)] px-5 text-sm font-medium text-white">Run Import</button>
+            <button type="button" disabled={importBusy} onClick={()=>void handleImportSubmit(true)} className="min-h-[42px] rounded-lg bg-[var(--brand)] px-5 text-sm font-medium text-white">{importBusy?'Working…':'Preview import'}</button>
+            {previewSource===csvText&&importResult&&(importResult.inserted+importResult.updated)>0&&<button type="button" disabled={importBusy} onClick={()=>void handleImportSubmit(false)} className="min-h-[42px] rounded-lg bg-[var(--success)] px-5 text-sm font-medium text-white">Confirm import of valid rows</button>}
             <button
               type="button"
               onClick={async () => {
-                const res = await fetch(`/api/businesses/${business.id}/quotes/sample-csv`);
-                setCsvText(await res.text());
+                try{const res=await fetch(`/api/businesses/${business.id}/quotes/sample-csv`);
+                  if(!res.ok)throw Error('Could not load the CSV template.');
+                  updateCsv(await res.text());
+                }catch(err){setImportError(err instanceof Error?err.message:'Could not load template.');}
               }}
               className="min-h-[42px] rounded-lg border border-[var(--border)] px-4 text-sm font-medium hover:border-[var(--brand)]"
             >
-              Load Sample into Box
+              Load CSV template
             </button>
           </div>
           {importError && <p role="alert" className="rounded-lg bg-[var(--danger-soft)] p-3 text-sm text-[var(--danger)]">{importError}</p>}
           {importResult && (
-            <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--card-elevated)] p-4 text-sm">
+            <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--card-elevated)] p-4 text-sm" aria-live="polite">
+              <p className="font-semibold">{previewSource===csvText?'Preview only — no data changed':'Import result'}</p>
+              {previewSource===csvText&&<p className="text-xs text-[var(--muted)]">Confirm to save valid rows. Rejected rows will be skipped. Counts are recalculated against the current database; an import never grants missing permission on an existing quote.</p>}
               <div className="flex flex-wrap gap-4 font-medium">
                 <span>Total: {importResult.totalRows}</span>
-                <span className="text-[var(--success)]">Added: {importResult.inserted}</span>
-                <span className="text-[var(--brand)]">Updated: {importResult.updated}</span>
+                <span className="text-[var(--success)]">{previewSource===csvText?'Would add':'Added'}: {importResult.inserted}</span>
+                <span className="text-[var(--brand)]">{previewSource===csvText?'Would update':'Updated'}: {importResult.updated}</span>
                 <span className={importResult.rejected > 0 ? 'text-[var(--danger)]' : 'text-[var(--muted)]'}>Rejected: {importResult.rejected}</span>
               </div>
+              {!!importResult.warnings?.length&&<ul className="space-y-1 border-t border-[var(--border)] pt-2 text-xs text-[var(--warning)]">{importResult.warnings.map(w=><li key={w.row}>Row {w.row} ({w.name}): {w.reasons.join(' ')}</li>)}</ul>}
               {importResult.errors.length > 0 && (
                 <ul className="space-y-1 border-t border-[var(--border)] pt-2 text-xs text-[var(--danger)]">
                   {importResult.errors.map((err, i) => (

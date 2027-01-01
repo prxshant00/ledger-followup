@@ -3,15 +3,8 @@ import { escapeSpreadsheetCell } from './csv.js';
 import { mapBusinessRow } from './scheduler.js';
 import { daysBetweenDateStrings, getLocalDateAndTime } from './time.js';
 
-// Match the application's existing workspace currency convention; the stored
-// values are not converted, and the currency is never inferred from a recipient.
-function currencyForTimeZone(timeZone:string):string {
-  if (timeZone.startsWith('Asia/Kolkata') || timeZone.startsWith('Asia/Calcutta')) return 'INR';
-  if (timeZone.startsWith('Europe/London')) return 'GBP';
-  if (timeZone.startsWith('Europe/')) return 'EUR';
-  if (timeZone.startsWith('Australia/')) return 'AUD';
-  return 'USD';
-}
+import {currencyForTimeZone} from '../shared/currency.js';
+export {currencyForTimeZone} from '../shared/currency.js';
 const realSent = "o.status='sent' AND o.delivery_mode IN ('resend','smtp') AND o.channel='email'";
 const roundMoney=(amount:number)=>Math.round((amount+Number.EPSILON)*100)/100;
 const validValue=(v:unknown):v is number=>typeof v==='number' && Number.isFinite(v) && v>=0 && v<=100000000;

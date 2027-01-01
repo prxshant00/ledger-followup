@@ -1,11 +1,12 @@
 import type { AppDatabase } from './db.js';
 import { digest, iso, randomToken } from './pilot-core.js';
 import { createLead } from './pilot-leads.js';
+import { logQuoteEvent } from './db.js';
+import { addDaysToDateString,getLocalDateAndTime,isValidTimeZone } from './time.js';
 import {
   createVisualWorkflow,
   initVisualWorkflows,
   listVisualWorkflows,
-  triggerVisualWorkflowsForEvent,
 } from './pilot-workflows.js';
 
 export interface IndustryBlueprint {
@@ -218,8 +219,10 @@ export function provisionClient(db: AppDatabase, body: any) {
   }
 
   const timeZone = typeof body?.timeZone === 'string' && body.timeZone.trim() ? body.timeZone.trim() : 'Europe/London';
+  if(!isValidTimeZone(timeZone))return {status:400,body:{error:'Invalid time zone.'}};
   const cloneFromId = body?.cloneFromId ? Number(body.cloneFromId) : null;
-  const includeSampleData = Boolean(body?.includeSampleData);
+  if(body?.includeSampleData!==undefined&&typeof body.includeSampleData!=='boolean')return {status:400,body:{error:'Sample workspace option must be boolean.'}};
+  const includeSampleData = body?.includeSampleData===true&&!cloneFromId;
   const customServices = typeof body?.services === 'string' ? body.services.trim().slice(0, 300) : '';
   const thresholdOverride =
     body?.highValueThreshold !== undefined && Number.isFinite(Number(body.highValueThreshold))
@@ -287,7 +290,7 @@ export function provisionClient(db: AppDatabase, body: any) {
         name,
         customServices || bp.services,
         bp.tone,
-        ownerEmail,
+        includeSampleData?'':ownerEmail,
         timeZone,
         bp.sendingHoursStart,
         bp.sendingHoursEnd,
@@ -301,6 +304,7 @@ export function provisionClient(db: AppDatabase, body: any) {
         now
       );
     newBizId = Number(inserted.lastInsertRowid);
+    if(includeSampleData)db.prepare('UPDATE businesses SET is_sample=1 WHERE id=?').run(newBizId);
     workflowCount = seedStandardWorkflows(db, newBizId, name, threshold).length;
     sourceLabel = `Blueprint: ${bp.name}`;
 
@@ -315,17 +319,24 @@ export function provisionClient(db: AppDatabase, body: any) {
         externalId: `sample-${newBizId}-${Date.now()}`,
         consent: false,
         hot: true,
+        dueAt:new Date(Date.parse(now)-30*60000).toISOString(),
       });
       if (sample.status === 201) {
-        triggerVisualWorkflowsForEvent(db, newBizId, 'lead_created', {
-          quoteId: (sample.body as { id: number }).id,
-          name: bp.sampleLead.name,
-          service: bp.sampleLead.service,
-          source: 'Missed call',
-          value: 0,
-          consent: false,
-        });
+        const demoId=(sample.body as {id:number}).id;
+        // Fictional, isolated history: deliberately show a waiting missed call.
+        db.prepare('UPDATE pilot_leads SET created_at=?,callback_due_at=? WHERE business_id=? AND quote_id=?')
+          .run(new Date(Date.parse(now)-45*60000).toISOString(),new Date(Date.parse(now)-15*60000).toISOString(),newBizId,demoId);
       }
+      // Two realistic quote review cases without real contact details or consent.
+      // Direct fixture insertion does not execute customer workflows or produce a
+      // real-send record. Demo reports identify this workspace as fictional.
+      const date=addDaysToDateString(getLocalDateAndTime(new Date(now),timeZone).dateStr,-Math.max(...bp.followUpDays,2)-1);
+      const addQuote=db.prepare(`INSERT INTO quotes(business_id,name,email,service,quote_date,value,status,consent,preferred_channel,dedup_key,source,notes,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?,0,'email',?,'Demo fixture','Fictional demonstration record — do not contact.',?,?)`);
+      const open=Number(addQuote.run(newBizId,'Demo outstanding estimate','estimate@example.test',bp.sampleLead.service,date,1250,'open','demo:'+randomToken(),now,now).lastInsertRowid);
+      const replied=Number(addQuote.run(newBizId,'Demo customer reply','reply@example.test',bp.sampleLead.service,date,750,'replied','demo:'+randomToken(),now,now).lastInsertRowid);
+      logQuoteEvent(db,newBizId,open,'sample_seeded','Fictional outstanding estimate',now);
+      logQuoteEvent(db,newBizId,replied,'sample_seeded','Fictional customer reply status',now);
     }
   }
 
@@ -351,6 +362,7 @@ export function provisionClient(db: AppDatabase, body: any) {
       apiKey,
       workflowCount,
       live: false,
+      sample:includeSampleData,
       endpoints: {
         leads: '/api/v1/leads',
         quotes: '/api/v1/quotes',

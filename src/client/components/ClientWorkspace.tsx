@@ -27,6 +27,7 @@ export type Client = {
   email: string;
   live: boolean;
   paused: boolean;
+  sample?:boolean;
 };
 const tabs = [
   ['recovery', 'Recovery desk', BarChart3],
@@ -402,7 +403,7 @@ export function ClientWorkspace({
             {brand}
             <strong>{client.businessName}</strong>
             <span className="lead-badge">
-              {client.paused ? 'Paused' : client.live ? 'Live · approval required' : 'Test mode'}
+              {client.sample?'Demo · test only':client.paused ? 'Paused' : client.live ? 'Live · approval required' : 'Test mode'}
             </span>
             {logout}
           </div>
@@ -422,7 +423,7 @@ export function ClientWorkspace({
         </div>
       </header>
       <main className="client-wrap reveal-panel" key={tab}>
-        {tab==='recovery'&&<RecoveryDeskPanel key={client.businessId} businessId={client.businessId} onReviewApprovals={()=>setTab('drafts')} onReview={item=>{if(item.kind==='enquiry'){setFocusLead(item.id);setTab('leads');}else{setFocusQuote(item.id);setTab('quotes');}}}/>}
+        {tab==='recovery'&&<RecoveryDeskPanel key={client.businessId} businessId={client.businessId} canManage={false} onAddEnquiry={()=>setTab('leads')} onImportQuotes={()=>setTab('quotes')} onReviewApprovals={()=>setTab('drafts')} onReview={item=>{if(item.kind==='enquiry'){setFocusLead(item.id);setTab('leads');}else{setFocusQuote(item.id);setTab('quotes');}}}/>}
         {tab === 'leads' && (
           <LeadInboxView businessId={client.businessId} clientMode timeZone={client.timeZone} initialLeadId={focusLead} onFocusHandled={()=>setFocusLead(null)}/>
         )}

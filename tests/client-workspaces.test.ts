@@ -137,6 +137,8 @@ test('clients see only their own data and cannot run, approve or configure deliv
     f.other + '/lead-report?format=csv',
     f.other + '/recovery-desk',
     f.other + '/recovery-desk?format=csv',
+    f.other + '/recovery-sprints',
+    f.other + '/recovery-sprints/1?format=csv',
     f.other + '/approvals',
     '/api/businesses/' + f.b + '/quotes',
     '/api/businesses/' + f.b + '/report',
@@ -181,6 +183,10 @@ test('clients see only their own data and cannot run, approve or configure deliv
   assert.equal((await f.request(f.base + '/recovery-desk')).status,401);
   assert.equal((await f.request(f.base + '/recovery-desk?format=csv',client)).status,200);
   assert.equal((await f.request(f.base + '/recovery-desk',client,'POST',{})).status,403);
+  assert.equal((await f.request(f.base + '/recovery-sprints',client)).status,200);
+  assert.equal((await f.request(f.base + '/recovery-sprints',client,'POST',{confirm:true})).status,403);
+  assert.equal((await f.request(f.base + '/recovery-sprints/1/finish',client,'POST',{confirm:true})).status,403);
+  assert.equal((await f.request(f.base + '/recovery-sprints')).status,401);
 
 });
 
@@ -421,4 +427,64 @@ test('credential tracking migration revokes old administrator sessions but retai
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM pilot_sessions').get()?.n, 0);
   assert.equal((await f.request('/api/businesses', f.admin)).status, 401);
   assert.equal((await f.request(f.base + '/leads', client)).status, 200);
+});
+
+test('portfolio excludes demo values and keeps real currencies separate; recovery pilot routes enforce admin/tenant scope',async(t)=>{
+  const f=await fixture(t);
+  const aLead=(await(await f.request(f.base+'/leads',f.admin,'POST',{...lead,name:'Cohort fixture',dueAt:'2020-01-01T00:00:00Z'})).json()) as any;
+  assert.ok(aLead.id);
+  assert.equal((await f.request(f.base+'/recovery-sprints',f.admin,'POST',{})).status,400);
+  const initial=await f.request(f.base+'/recovery-sprints',f.admin,'POST',{confirm:true});
+  assert.equal(initial.status,201);const sprint=(await initial.json()) as any;
+  assert.equal(sprint.baseline.records,1);
+  assert.equal((await f.request(f.base+'/recovery-sprints',f.admin,'POST',{confirm:true})).status,409);
+  const client=cookieOf(await f.activate((await f.invite()).token));
+  assert.equal((await f.request(f.base+'/recovery-sprints/'+sprint.id+'?format=csv',client)).status,200);
+  assert.equal((await f.request(f.other+'/recovery-sprints/'+sprint.id,client)).status,403);
+  assert.equal((await f.request(f.other+'/recovery-sprints/'+sprint.id,f.admin)).status,404);
+  assert.equal((await f.request(f.base+'/recovery-sprints/'+sprint.id+'/finish',client,'POST',{confirm:true})).status,403);
+  assert.equal((await f.request(f.base+'/recovery-sprints/'+sprint.id+'/finish',f.admin,'POST',{confirm:true},'https://wrong.example')).status,403);
+  assert.equal((await f.request(f.base+'/recovery-sprints/'+sprint.id+'/finish',f.admin,'POST',{confirm:true})).status,200);
+  const demo=(await(await f.request('/api/pilot/provision',f.admin,'POST',{name:'Demo-only fixture',blueprintId:'plumbing_heating',includeSampleData:true})).json()) as any;
+  assert.equal((await f.request('/api/pilot/businesses/'+demo.businessId+'/live',f.admin,'POST',{live:true})).status,409);
+  f.db.prepare("UPDATE businesses SET time_zone='Europe/London' WHERE id=?").run(f.a);
+  f.db.prepare("UPDATE businesses SET time_zone='Asia/Kolkata' WHERE id=?").run(f.b);
+  const add=f.db.prepare(`INSERT INTO quotes(business_id,name,email,service,quote_date,value,status,consent,preferred_channel,dedup_key,created_at,updated_at)
+    VALUES(?,'Test','test@example.test','Private','2020-01-01',?,'won',0,'email',?,?,?)`);
+  const at=iso();
+  add.run(f.a,100,'test-a',at,at);add.run(f.b,200,'test-b',at,at);add.run(demo.businessId,99999,'test-demo',at,at);
+  const overview=(await(await f.request('/api/overview',f.admin)).json()) as any;
+  assert.equal(overview.totals.businesses,2);assert.equal(overview.totals.sampleBusinesses,1);
+  assert.equal(overview.totals.wonValue,null);
+  assert.deepEqual(overview.totals.wonByCurrency,[{currency:'GBP',value:100},{currency:'INR',value:200}]);
+  assert.equal(overview.businesses.find((x:any)=>x.id===demo.businessId).isSample,true);
+});
+
+test('quote intake template is available, preview never persists or runs workflows, and re-import does not grant stale permission',async(t)=>{
+  const f=await fixture(t);
+  f.db.prepare("UPDATE businesses SET time_zone='Europe/London' WHERE id=?").run(f.a);
+  const url='/api/businesses/'+f.a+'/quotes/import';
+  const sample=await f.request('/api/businesses/'+f.a+'/quotes/sample-csv',f.admin);
+  assert.equal(sample.status,200);
+  const header=(await sample.text()).trim();assert.equal(header,'name,phone,email,service,quote date,value,status,consent,preferred channel');
+  const csv=header+'\nImport fixture,,quote@example.test,Roof repair,2026-01-01,"£1,250.50",open,no,email\nWrong currency,,wrong@example.test,Boiler,2026-01-01,$100,open,no,email';
+  const before=f.db.prepare('SELECT COUNT(*) n FROM quotes WHERE business_id=?').get(f.a)?.n;
+  const preview=await f.request(url,f.admin,'POST',{csvText:csv,preview:true});
+  assert.equal(preview.status,200);assert.deepEqual(await preview.json(),{totalRows:2,inserted:1,updated:0,rejected:1,errors:[{row:3,name:'Wrong currency',reasons:['Invalid quote value "$100" (use GBP with a decimal point, maximum 100,000,000; no currency conversion).']}]});
+  assert.equal(f.db.prepare('SELECT COUNT(*) n FROM quotes WHERE business_id=?').get(f.a)?.n,before);
+  assert.equal(f.db.prepare('SELECT COUNT(*) n FROM quote_events WHERE business_id=?').get(f.a)?.n,0);
+  assert.equal(f.db.prepare('SELECT COUNT(*) n FROM pilot_deliveries WHERE business_id=?').get(f.a)?.n,0);
+  const committed=await f.request(url,f.admin,'POST',{csvText:csv,preview:false});
+  assert.equal(committed.status,200);assert.equal((await committed.json() as any).inserted,1);
+  const q=f.db.prepare('SELECT id,value,consent FROM quotes WHERE business_id=?').get(f.a)!;assert.equal(q.value,1250.5);assert.equal(q.consent,0);
+  const stale=header+'\nImport fixture,,quote@example.test,Roof repair,2026-01-01,1400,open,yes,email';
+  const update=(await(await f.request(url,f.admin,'POST',{csvText:stale,preview:false})).json()) as any;
+  assert.equal(update.updated,1);assert.match(update.warnings[0].reasons[0],/Email permission kept off/);
+  const updated=f.db.prepare('SELECT consent,value FROM quotes WHERE id=?').get(q.id!);
+  assert.equal(updated?.consent,0);assert.equal(updated?.value,1400);
+  const invalid=header+'\nPhone only,07700900999,,Repair,2026-01-02,100,open,yes,email';
+  assert.equal((await(await f.request(url,f.admin,'POST',{csvText:invalid,preview:true})).json() as any).rejected,1);
+  assert.equal((await f.request(url,f.admin,'POST',{csvText:stale,preview:'true'})).status,400);
+  const client=cookieOf(await f.activate((await f.invite()).token));
+  assert.equal((await f.request(url,client,'POST',{csvText:csv,preview:true})).status,403);
 });

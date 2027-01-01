@@ -1,5 +1,7 @@
 # Ledger — the revenue recovery desk for quote-driven service businesses
 
+For the complete 14-day fixed-cohort workflow, safe demo, onboarding steps and result-based offer, see [Pilot launch guide](PILOT_LAUNCH.md).
+
 ## The product, in one sentence
 Ledger helps a busy service business find enquiries and quotes that are falling through the cracks, assign the next action, follow up only where permitted, and show what happened — without replacing the tools the business already uses.
 

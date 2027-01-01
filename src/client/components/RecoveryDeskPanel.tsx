@@ -2,6 +2,7 @@ import { useEffect,useState } from 'react';
 import { ArrowUpRight,Download,RefreshCw,ShieldCheck } from 'lucide-react';
 import { recoveryReasons,type RecoveryDesk,type RecoveryItem,type RecoveryReason } from '../../shared/recovery-desk';
 import { formatMoney } from '../lib/format';
+import { RecoverySprintPanel } from './RecoverySprintPanel';
 
 const pageSize=8;
 type Filter='all'|'now'|'enquiry'|'quote';
@@ -11,8 +12,8 @@ function ageLabel(minutes:number|null){
   if(minutes<1440)return Math.floor(minutes/60)+'h since recorded';
   return Math.floor(minutes/1440)+'d since recorded';
 }
-export function RecoveryDeskPanel({businessId,onReview,onReviewApprovals}:{
-  businessId:number;onReview:(item:RecoveryItem)=>void;onReviewApprovals:()=>void;
+export function RecoveryDeskPanel({businessId,onReview,onReviewApprovals,canManage=true,onAddEnquiry,onImportQuotes}:{
+  businessId:number;onReview:(item:RecoveryItem)=>void;onReviewApprovals:()=>void;canManage?:boolean;onAddEnquiry?:()=>void;onImportQuotes?:()=>void;
 }){
   const [data,setData]=useState<RecoveryDesk|null>(null);
   const [error,setError]=useState('');
@@ -49,7 +50,7 @@ export function RecoveryDeskPanel({businessId,onReview,onReviewApprovals}:{
       </div>
       <div className="flex flex-wrap gap-2">
         <button type="button" className="lead-secondary" onClick={()=>setRevision(v=>v+1)}><RefreshCw size={16} aria-hidden="true"/>Refresh desk</button>
-        {data&&<a className="lead-secondary" href={url+'?format=csv'}><Download size={16} aria-hidden="true"/>Export leak audit</a>}
+        {data&&<><a className="lead-secondary" href={url+'?format=csv'}><Download size={16} aria-hidden="true"/>Export leak audit</a><a className="lead-secondary" href="#recovery-pilot">14-day pilot ↓</a></>}
       </div>
     </div>
     {error?<div className="lead-error mt-4" role="alert">{error}</div>:!data?<p className="mt-4" role="status">Loading recovery desk…</p>:<>
@@ -85,6 +86,12 @@ export function RecoveryDeskPanel({businessId,onReview,onReviewApprovals}:{
           </li>)}
         </ul>}
       {pages>1&&<div className="flex items-center justify-between gap-2 mt-3"><button className="lead-secondary" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>Previous</button><span className="text-sm">Page {currentPage+1} of {pages}</span><button className="lead-secondary" disabled={currentPage===pages-1} onClick={()=>setPage(currentPage+1)}>Next</button></div>}
+      {data.totals.records===0&&<div className="mt-4 rounded-lg border border-[var(--border)] p-4">
+        <h3 className="font-semibold">Start here</h3>
+        <p className="text-sm text-[var(--muted)] mt-1">Capture today's enquiries and add the open quotes you already have. Connect your existing intake tools only when ready.</p>
+        <div className="flex flex-wrap mt-3 gap-2">{onAddEnquiry&&<button type="button" className="lead-primary" onClick={onAddEnquiry}>Open enquiries</button>}{onImportQuotes&&<button type="button" className="lead-secondary" onClick={onImportQuotes}>{canManage?'Add or import quotes':'Open quotes'}</button>}</div>
+      </div>}
+      <RecoverySprintPanel businessId={businessId} reviewCount={data.totals.records} canManage={canManage} revision={revision}/>
       <p className="mt-4 text-xs text-[var(--muted)]">Values are recorded estimates, counted once, not lost or recoverable revenue. Review reasons may overlap. A waiting enquiry may have been contacted outside Ledger. No message is sent by this desk. {data.paused?'Workspace paused.':data.liveDelivery?'Live delivery available elsewhere, subject to approval.':'Live delivery disabled.'} Updated {new Date(data.asOf).toLocaleTimeString()}.</p>
     </>}
   </section>;

@@ -34,6 +34,7 @@ import {
 } from './pilot-zapier.js';
 import { leadReport, leadReportCsv, leadSummaryCsv } from './pilot-lead-report.js';
 import { recoveryDesk,recoveryDeskCsv } from './pilot-recovery-desk.js';
+import { initRecoverySprints,getRecoverySprints,getRecoverySprint,startRecoverySprint,finishRecoverySprint,recoverySprintCsv } from './pilot-recovery-sprint.js';
 import { allowedWebhookUrl } from './webhook-transport.js';
 import type { AppDatabase } from './db.js';
 import { logQuoteEvent, createAlert } from './db.js';
@@ -81,6 +82,7 @@ function validateQuote(body:any,partial:boolean):string | null {
 }
 export function installPilot(app:Express,db:AppDatabase) {
   initPilot(db);
+  initRecoverySprints(db);
   initVisualWorkflows(db);
   initPilotAgent(db);
   initPilotZapier(db);
@@ -276,6 +278,34 @@ export function installPilot(app:Express,db:AppDatabase) {
     const b=Number(req.params.id); if (!validId(req.params.id) || !businessExists(db,b)) return fail(res,404,'Business not found.');
     return res.json(getLeads(db,b));
   });
+  app.get('/api/pilot/businesses/:id/recovery-sprints',(req,res)=>{
+    const b=Number(req.params.id);if(!validId(req.params.id)||!businessExists(db,b))return fail(res,404,'Business not found.');
+    res.set('Cache-Control','no-store');
+    return res.json(getRecoverySprints(db,b));
+  });
+  app.get('/api/pilot/businesses/:id/recovery-sprints/:sprintId',(req,res)=>{
+    const b=Number(req.params.id),id=Number(req.params.sprintId);
+    if(!validId(req.params.id)||!validId(req.params.sprintId)||!businessExists(db,b))return fail(res,404,'Recovery pilot not found.');
+    if(req.query.format!==undefined&&req.query.format!=='csv')return fail(res,400,'Invalid format.');
+    const sprint=getRecoverySprint(db,b,id);if(!sprint)return fail(res,404,'Recovery pilot not found.');
+    res.set('Cache-Control','no-store');
+    if(req.query.format==='csv'){
+      res.set('Content-Disposition','attachment; filename="ledger-recovery-pilot.csv"');
+      return res.type('text/csv').send(recoverySprintCsv(sprint));
+    }
+    return res.json(sprint);
+  });
+  app.post('/api/pilot/businesses/:id/recovery-sprints',(req,res)=>{
+    const b=Number(req.params.id);if(!validId(req.params.id)||!businessExists(db,b))return fail(res,404,'Business not found.');
+    if(req.body?.confirm!==true)return fail(res,400,'Confirm capturing the current review cohort.');
+    const result=startRecoverySprint(db,b);return res.status(result.status).json(result.body);
+  });
+  app.post('/api/pilot/businesses/:id/recovery-sprints/:sprintId/finish',(req,res)=>{
+    const b=Number(req.params.id),id=Number(req.params.sprintId);
+    if(!validId(req.params.id)||!validId(req.params.sprintId)||!businessExists(db,b))return fail(res,404,'Recovery pilot not found.');
+    if(req.body?.confirm!==true)return fail(res,400,'Confirm freezing the current aggregate results.');
+    const result=finishRecoverySprint(db,b,id);return res.status(result.status).json(result.body);
+  });
   app.get('/api/pilot/businesses/:id/recovery-desk',(req,res)=>{
     const b=Number(req.params.id);
     if(!validId(req.params.id)||!businessExists(db,b))return fail(res,404,'Business not found.');
@@ -347,7 +377,8 @@ export function installPilot(app:Express,db:AppDatabase) {
     const audience=db.prepare('SELECT audience_id FROM pilot_audiences WHERE business_id=?').get(id) as any;
     const webhookHosts=(process.env.LEDGER_WEBHOOK_HOSTS || '').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);
     const aiModel=activeAiModel();
-    return res.json({aiConfigured:aiConfigured(),aiModel,webhookHosts,live:!!settings?.live,notifyNew:settings?.notify_new!==0,notifyDue:settings?.notify_due!==0,ready:liveReady(),webhookUrl:settings?.hook_url || '',audienceId:audience?.audience_id || '',keys,events});
+    const sample=Boolean(db.prepare('SELECT is_sample FROM businesses WHERE id=?').get(id)?.is_sample);
+    return res.json({sample,aiConfigured:aiConfigured(),aiModel,webhookHosts,live:!sample&&!!settings?.live,notifyNew:settings?.notify_new!==0,notifyDue:settings?.notify_due!==0,ready:!sample&&liveReady(),webhookUrl:settings?.hook_url || '',audienceId:audience?.audience_id || '',keys,events});
   });
   app.post('/api/pilot/businesses/:id/notifications',(req,res)=>{
     const id=Number(req.params.id);
@@ -376,6 +407,7 @@ export function installPilot(app:Express,db:AppDatabase) {
   app.post('/api/pilot/businesses/:id/live',(req,res)=>{
     const id=Number(req.params.id); if (!validId(req.params.id) || !businessExists(db,id)) return fail(res,404,'Business not found.');
     if (typeof req.body?.live!=='boolean') return fail(res,400,'Boolean live required.');
+    if (req.body.live && db.prepare('SELECT 1 FROM businesses WHERE id=? AND is_sample=1').get(id)) return fail(res,409,'Demo workspaces cannot enable live delivery. Create a separate real workspace.');
     if (req.body.live && !liveReady()) return fail(res,503,'Complete live configuration first.');
     db.prepare('INSERT INTO pilot_settings(business_id,live) VALUES (?,?) ON CONFLICT(business_id) DO UPDATE SET live=excluded.live').run(id,req.body.live?1:0);
     if (!req.body.live) {
