@@ -131,6 +131,7 @@ test('current pipeline and due records are scoped and deduplicated, timing measu
   assert.equal(report.revenue.pendingApprovalLeadCount,2);
   assert.equal(report.revenue.actionableLeadCount,2);
   assert.equal(report.revenue.actionableTotal,4);
+  assert.deepEqual(report.routing,{unassigned:2,unscheduled:1,needsRouting:2});
   assert.equal(report.total,3);
   assert.equal(report.firstSendCoverage,1);
   assert.equal(report.medianFirstSendMinutes,30);

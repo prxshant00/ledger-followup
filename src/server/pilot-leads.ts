@@ -8,14 +8,14 @@ const stages = ['new','contacted','quoted','follow_up_required','won','lost'] as
 const openStates = "('queued','simulated','awaiting_approval','approved','retry')";
 type Result = {status:number;body:unknown};
 const bad = (error:string, status=400):Result => ({status,body:{error}});
-const leadQuery = `SELECT q.*,l.location,l.stage,l.owner,l.due_at,l.converted,l.hot,
+const leadQuery = `SELECT q.*,l.location,l.stage,l.owner,l.due_at,l.converted,l.hot,l.callback_due_at,l.callback_revision,
   l.created_at AS lead_created_at,l.updated_at AS lead_updated_at,
   EXISTS(SELECT 1 FROM suppressions s WHERE s.business_id=q.business_id
     AND s.contact_type='email' AND s.contact_value=lower(q.email)) AS suppressed
   FROM pilot_leads l JOIN quotes q ON q.id=l.quote_id AND q.business_id=l.business_id WHERE l.business_id=?`;
 const find = (db:AppDatabase,b:number,id:number) =>
   db.prepare(leadQuery+' AND l.quote_id=?').get(b,id) as any;
-const present = (r:any) => ({id:r.id,name:r.name,email:r.email || '',phone:r.phone || '',service:r.service,source:r.source,details:r.notes,location:r.location,stage:r.status==='won'||r.status==='lost'?r.status:r.stage,owner:r.owner,dueAt:r.due_at,consent:!!r.consent,hot:!!r.hot,converted:!!r.converted,suppressed:!!r.suppressed,quoteValue:r.value,createdAt:r.lead_created_at,updatedAt:r.lead_updated_at});
+const present = (r:any) => ({id:r.id,name:r.name,email:r.email || '',phone:r.phone || '',service:r.service,source:r.source,details:r.notes,location:r.location,stage:r.status==='won'||r.status==='lost'?r.status:r.stage,owner:r.owner,dueAt:r.due_at,callbackDueAt:r.converted||['won','lost'].includes(r.status)||['won','lost','quoted'].includes(r.stage)?null:r.callback_due_at,callbackRevision:r.callback_revision,consent:!!r.consent,hot:!!r.hot,converted:!!r.converted,suppressed:!!r.suppressed,quoteValue:r.value,createdAt:r.lead_created_at,updatedAt:r.lead_updated_at});
 export function getLeads(db:AppDatabase,b:number) {
   return (db.prepare(leadQuery+' ORDER BY l.created_at DESC,l.quote_id DESC').all(b) as any[]).map(present);
 }
@@ -98,6 +98,7 @@ export function updateLead(db:AppDatabase,b:number,id:number,v:any):Result {
   }
   db.prepare('UPDATE pilot_leads SET location=?,stage=?,owner=?,due_at=?,converted=?,hot=?,updated_at=? WHERE business_id=? AND quote_id=?')
     .run(v.location ?? r.location,stage,v.owner ?? r.owner,terminal?null:due,converted?1:0,'hot' in v?Number(v.hot):r.hot,at,b,id);
+  if (terminal || contactChanged) db.prepare('UPDATE pilot_leads SET callback_due_at=NULL,callback_revision=callback_revision+1 WHERE business_id=? AND quote_id=?').run(b,id);
   if (stage==='quoted' && !r.converted) db.prepare("UPDATE quotes SET quote_date=?,value=?,status='open',last_sent_step=NULL,updated_at=? WHERE business_id=? AND id=?").run(at.slice(0,10),v.quoteValue,at,b,id);
   if ('dueAt' in v && due && !terminal && r.status==='replied') db.prepare("UPDATE quotes SET status='open',updated_at=? WHERE business_id=? AND id=?").run(at,b,id);
   if (stage!==previousStage) {
@@ -114,10 +115,43 @@ export function updateLead(db:AppDatabase,b:number,id:number,v:any):Result {
 }
 export function leadTimeline(db:AppDatabase,b:number,id:number):Result {
   if(!find(db,b,id)) return bad('Enquiry not found.',404);
-  return {status:200,body:db.prepare('SELECT id,event_type AS type,summary,CASE WHEN event_type=\'customer_replied\' THEN details END AS reply,created_at AS createdAt FROM quote_events WHERE business_id=? AND quote_id=? ORDER BY id DESC LIMIT 50').all(b,id)};
+  return {status:200,body:db.prepare('SELECT id,event_type AS type,summary,CASE WHEN event_type=\'customer_replied\' OR event_type LIKE \'manual_callback_%\' THEN details END AS reply,created_at AS createdAt FROM quote_events WHERE business_id=? AND quote_id=? ORDER BY id DESC LIMIT 50').all(b,id)};
 }
-export function leadAction(db:AppDatabase,b:number,id:number,action:'reply'|'opt-out'|'note',body:any):Result {
+export type LeadAction = 'reply'|'opt-out'|'note'|'manual-callback';
+const callbackOutcomes = {planned:'Manual callback planned',reached:'Manual callback: customer reached',voicemail:'Manual callback: voicemail left',no_answer:'Manual callback: no answer'} as const;
+function recordManualCallback(db:AppDatabase,b:number,id:number,r:any,body:any):Result {
+  if (!body || typeof body!=='object' || Array.isArray(body) ||
+    Object.keys(body).some(key=>!['outcome','note','nextReviewAt','expectedUpdatedAt','expectedCallbackRevision'].includes(key)))
+    return bad('Invalid callback record.');
+  if (typeof body.outcome!=='string' || !Object.hasOwn(callbackOutcomes,body.outcome)) return bad('Choose a callback outcome.');
+  if (typeof body.note!=='string' || body.note.length>1000) return bad('Callback note must be at most 1,000 characters.');
+  if (typeof body.expectedUpdatedAt!=='string' || !Number.isSafeInteger(body.expectedCallbackRevision)) return bad('Reload the enquiry before recording a callback.');
+  if (r.lead_updated_at!==body.expectedUpdatedAt || r.callback_revision!==body.expectedCallbackRevision)
+    return bad('The enquiry changed. Reload before recording a callback.',409);
+  if (r.converted || ['won','lost','quoted'].includes(r.stage) || ['won','lost'].includes(r.status))
+    return bad('Only active unconverted enquiries can record callbacks.',409);
+  if (!r.phone || !isValidPhone(r.phone)) return bad('A valid recorded phone number is required.');
+  if (body.nextReviewAt!==null && (typeof body.nextReviewAt!=='string' ||
+    !/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d)$/.test(body.nextReviewAt) ||
+    !Number.isFinite(Date.parse(body.nextReviewAt)) || Date.parse(body.nextReviewAt)<=Date.now()))
+    return bad('Choose a future callback review time with a time zone, or no reminder.');
+  if (r.suppressed && body.nextReviewAt) return bad('The email is suppressed. Review contact preferences internally before planning another callback.');
+  if (body.outcome==='planned' && !body.nextReviewAt) return bad('A planned callback requires a future review time.');
+  const outcome=body.outcome as keyof typeof callbackOutcomes;
+  const at=iso(), next=body.nextReviewAt?new Date(body.nextReviewAt).toISOString():null;
+  // Manual reminders are separate from email due dates. Reaching the customer
+  // cancels queued email drafts; it never changes consent or records an email reply.
+  if (outcome==='reached') {
+    cancel(db,b,id,'Customer reached by manual callback; review required');
+    db.prepare("UPDATE pilot_leads SET stage='contacted',due_at=NULL,revision=revision+1 WHERE business_id=? AND quote_id=?").run(b,id);
+  }
+  db.prepare('UPDATE pilot_leads SET callback_due_at=?,callback_revision=callback_revision+1,updated_at=? WHERE business_id=? AND quote_id=?').run(next,at,b,id);
+  logQuoteEvent(db,b,id,'manual_callback_'+outcome,callbackOutcomes[outcome],at,body.note.trim()||null);
+  return getLead(db,b,id);
+}
+export function leadAction(db:AppDatabase,b:number,id:number,action:LeadAction,body:any):Result {
   const r=find(db,b,id); if(!r) return bad('Enquiry not found.',404);
+  if(action==='manual-callback') return recordManualCallback(db,b,id,r,body);
   if(action==='reply') {
     if(typeof body?.body!=='string' || !body.body.trim() || body.body.length>10000) return bad('A reply body is required.');
     recordReply(db,b,id,body.body);

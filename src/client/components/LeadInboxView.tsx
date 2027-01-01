@@ -6,7 +6,7 @@ import { LeadReportPanel } from './LeadReportPanel';
 import { qualifyEnquiry } from '../../shared/enquiry-qualification';
 
 type Stage = 'new'|'contacted'|'quoted'|'follow_up_required'|'won'|'lost';
-type Lead = {id:number;name:string;email:string;phone:string;service:string;source:string;details:string;location:string;stage:Stage;owner:string;dueAt:string|null;consent:boolean;hot:boolean;converted:boolean;suppressed:boolean;quoteValue:number;createdAt:string;updatedAt:string};
+type Lead = {id:number;name:string;email:string;phone:string;service:string;source:string;details:string;location:string;stage:Stage;owner:string;dueAt:string|null;callbackDueAt:string|null;callbackRevision:number;consent:boolean;hot:boolean;converted:boolean;suppressed:boolean;quoteValue:number;createdAt:string;updatedAt:string};
 const stages:Record<Stage,string>={new:'New',contacted:'Contacted',quoted:'Quoted',follow_up_required:'Follow-up required',won:'Won',lost:'Lost'};
 const sources=['Missed call','Website form','Referral','Google Business','Email','Manual entry','Other'];
 const field='lead-field';
@@ -15,6 +15,12 @@ const qualificationActionLabels={
   add_contact:'Contact needed',email_review:'Email draft available',manual_callback:'Manual callback',
   permission_review:'Permission review',review_reply:'Manual review',quoted:'Quote raised',closed:'Closed enquiry',
 };
+function needsOwnership(lead:Lead) {
+  return !lead.converted && !['quoted','won','lost'].includes(lead.stage) && !lead.owner.trim();
+}
+function needsNextAction(lead:Lead) {
+  return !lead.converted && !['quoted','won','lost'].includes(lead.stage) && !lead.dueAt && !lead.callbackDueAt;
+}
 function sameQualificationSnapshot(a:Lead,b:Lead) {
   return a.updatedAt===b.updatedAt && a.converted===b.converted && a.suppressed===b.suppressed &&
     qualificationFields.every(key=>a[key]===b[key]);
@@ -42,6 +48,11 @@ function LeadEditor({lead,businessId,clientMode,timeZone,onClose,onSaved,onReloa
   const [reply,setReply]=useState('');
   const [showReply,setShowReply]=useState(false);
   const [note,setNote]=useState('');
+  const [callbackOutcome,setCallbackOutcome]=useState('planned');
+  const [callbackNote,setCallbackNote]=useState('');
+  const [callbackDue,setCallbackDue]=useState(localInput(lead?.callbackDueAt && Date.parse(lead.callbackDueAt)>Date.now()?lead.callbackDueAt:null));
+  const [callbackError,setCallbackError]=useState('');
+  const callbackActive=Boolean(lead?.phone && !lead.converted && !['quoted','won','lost'].includes(lead.stage));
   const [aiAvailable,setAiAvailable]=useState(false);
   const [aiModel,setAiModel]=useState('');
   useEffect(()=>{if(clientMode)return;let active=true;call('/api/pilot/businesses/'+businessId).then(s=>{if(active){setAiAvailable(!!s.aiConfigured);setAiModel(String(s.aiModel||''));}}).catch(()=>{});return ()=>{active=false;};},[businessId,clientMode]);
@@ -157,6 +168,17 @@ function LeadEditor({lead,businessId,clientMode,timeZone,onClose,onSaved,onReloa
     setNote(next);setTemplateError('');
     setTemplateNotice('Template added to the internal note box below. Save the note to record it; nothing is sent.');
   }
+  async function saveCallback() {
+    if(!lead || !savedForDraft || !callbackActive || busy) return;
+    setBusy(true);setCallbackError('');
+    try {
+      const nextReviewAt=callbackDue?new Date(callbackDue).toISOString():null;
+      await call(base+'/'+lead.id+'/manual-callback','POST',{outcome:callbackOutcome,note:callbackNote,nextReviewAt,
+        expectedUpdatedAt:lead.updatedAt,expectedCallbackRevision:lead.callbackRevision});
+      onSaved();
+    } catch(e) {setCallbackError(e instanceof Error?e.message:'Unable to record callback.');}
+    finally {setBusy(false);}
+  }
   async function action(kind:'reply'|'opt-out'|'note') {
     if(!lead) return;
     if(kind==='opt-out'&&!window.confirm('Stop all email follow-ups to this address for this business?')) return;
@@ -257,6 +279,23 @@ function LeadEditor({lead,businessId,clientMode,timeZone,onClose,onSaved,onReloa
           {(!lead.email||!lead.consent)&&<small className="lead-help">Save a valid email address and check &ldquo;Email follow-up permitted&rdquo; above to queue this draft in Approvals.</small>}
         </div>}
       </section>}
+      {callbackActive&&<section className="lead-record-actions" aria-labelledby="callback-title">
+        <h3 id="callback-title">Manual callback &amp; next action</h3>
+        <p className="lead-help">Record a call made outside Ledger or plan a manual reminder. Only contact through a permitted channel. This does not place a call, send an email or grant consent.</p>
+        {lead?.callbackDueAt&&<p className="lead-help">Current callback reminder: {dateLabel(lead.callbackDueAt)}</p>}
+        <div className="lead-form-grid">
+          <label>Callback outcome<select className={field} value={callbackOutcome} onChange={e=>setCallbackOutcome(e.target.value)}>
+            <option value="planned">Plan callback (no call yet)</option><option value="reached">Customer reached</option>
+            <option value="voicemail">Voicemail left</option><option value="no_answer">No answer</option>
+          </select></label>
+          <label>Next callback review<input className={field} type="datetime-local" value={callbackDue} onChange={e=>setCallbackDue(e.target.value)}/><small>Optional for recorded outcomes; required for a plan. Uses your device time zone.</small></label>
+          <label className="lead-span">Callback note (internal)<textarea className={field} maxLength={1000} rows={2} value={callbackNote} onChange={e=>setCallbackNote(e.target.value)}/></label>
+        </div>
+        {callbackOutcome==='reached'&&<p className="lead-help">Recording that you reached the customer clears the previous email follow-up schedule and blocks outstanding drafts that have not started sending. It does not undo messages already sent.</p>}
+        {!savedForDraft&&<p className="lead-help">Save your edits and reopen the enquiry before recording a callback.</p>}
+        {callbackError&&<p role="alert" className="lead-error">{callbackError}</p>}
+        <button type="button" className="lead-primary" disabled={busy||!savedForDraft||(callbackOutcome==='planned'&&!callbackDue)} onClick={saveCallback}>Save callback record</button>
+      </section>}
       {lead&&<section className="lead-record-actions"><h3>Activity timeline</h3>
         <div className="lead-timeline">{timeline===null?<p>Loading activity…</p>:timeline.length?timeline.map(t=><div key={t.id}><span className="lead-timeline-dot"/><div><strong>{t.summary}</strong>{t.reply && <p className="whitespace-pre-wrap">{t.reply}</p>}<small>{dateLabel(t.createdAt)}</small></div></div>):<p>No activity available.</p>}</div>
         <label className="lead-note-label">Add an internal note<textarea className={field} rows={2} maxLength={1000} value={note} onChange={e=>setNote(e.target.value)}/></label>
@@ -293,19 +332,26 @@ export function LeadInboxView({businessId,onRefresh,clientMode=false,timeZone}:{
   },[businessId,revision]);
   const now=Date.now();
   const due=leads.filter(l=>l.dueAt && Date.parse(l.dueAt)<=now && !['quoted','won','lost'].includes(l.stage)).length;
-  const rows=useMemo(()=>leads.filter(l=>(filter==='all'||(filter==='due'?!!l.dueAt&&Date.parse(l.dueAt)<=Date.now()&&!['quoted','won','lost'].includes(l.stage):filter==='priority'?l.hot&&!['won','lost'].includes(l.stage):filter==='needs_info'?qualifyEnquiry(l).missing.length>0&&!l.converted&&!['quoted','won','lost'].includes(l.stage):l.stage===filter)) && [l.name,l.email,l.phone,l.service,l.source,l.location,l.owner].join(' ').toLowerCase().includes(search.toLowerCase().trim())),[leads,filter,search]);
+  const needsTriage=leads.filter(l=>needsOwnership(l)||needsNextAction(l)).length;
+  const callbackDue=leads.filter(l=>l.callbackDueAt && Date.parse(l.callbackDueAt)<=now && !l.converted && !['quoted','won','lost'].includes(l.stage)).length;
+  const rows=useMemo(()=>leads.filter(l=>(filter==='all'||(filter==='due'?!!l.dueAt&&Date.parse(l.dueAt)<=Date.now()&&!['quoted','won','lost'].includes(l.stage):filter==='callback_due'?!!l.callbackDueAt&&Date.parse(l.callbackDueAt)<=Date.now()&&!l.converted&&!['quoted','won','lost'].includes(l.stage):filter==='triage'?needsOwnership(l)||needsNextAction(l):filter==='priority'?l.hot&&!['won','lost'].includes(l.stage):filter==='needs_info'?qualifyEnquiry(l).missing.length>0&&!l.converted&&!['quoted','won','lost'].includes(l.stage):l.stage===filter)) && [l.name,l.email,l.phone,l.service,l.source,l.location,l.owner].join(' ').toLowerCase().includes(search.toLowerCase().trim())).sort((a,b)=>{
+    if(filter==='callback_due') return Date.parse(a.callbackDueAt!)-Date.parse(b.callbackDueAt!) || Number(b.hot)-Number(a.hot);
+    if(filter==='triage') return Number(b.hot)-Number(a.hot) || Date.parse(a.createdAt)-Date.parse(b.createdAt);
+    if(filter==='due') return Date.parse(a.dueAt!)-Date.parse(b.dueAt!) || Number(b.hot)-Number(a.hot);
+    return 0;
+  }),[leads,filter,search]);
   function reloadLeads(){setLoading(true);setRevision(v=>v+1);}
   function saved(){reloadLeads();setEditor(undefined);void onRefresh?.().catch(()=>{});}
   return <div className="lead-workspace">
     <div className="lead-heading"><div><div className="lead-kicker">Pipeline workspace</div><h1>Enquiry inbox</h1><p>Capture missed calls, track opportunities and schedule reviewed follow-ups.</p></div><button className="lead-primary" onClick={()=>setEditor(null)}><Plus size={17}/>Add enquiry</button></div>
     <div className="lead-stats">
-      {[['All enquiries',leads.length,'all'],['New',leads.filter(l=>l.stage==='new').length,'new'],['Follow-ups due',due,'due'],['Priority',leads.filter(l=>l.hot&&!['won','lost'].includes(l.stage)).length,'priority']].map(([label,value,key])=>
+      {[['All enquiries',leads.length,'all'],['New',leads.filter(l=>l.stage==='new').length,'new'],['Follow-ups due',due,'due'],['Callbacks due',callbackDue,'callback_due'],['Needs routing',needsTriage,'triage'],['Priority',leads.filter(l=>l.hot&&!['won','lost'].includes(l.stage)).length,'priority']].map(([label,value,key])=>
         <button type="button" aria-pressed={filter===key} onClick={()=>setFilter(String(key))} key={String(key)} className="lead-stat"><span>{label}</span><strong>{loading?'—':value}</strong></button>)}
     </div>
     <section className="lead-list">
       <div className="lead-list-head"><div><h2>Enquiry register</h2><p>Customer enquiries for this business</p></div><span className="lead-count">{rows.length} {rows.length===1?'result':'results'}</span></div>
       <div className="lead-tools"><label className="lead-search"><Search size={17}/><input aria-label="Search enquiries" placeholder="Search name, service or postcode" value={search} onChange={e=>setSearch(e.target.value)}/></label>
-      <select aria-label="Filter enquiries" className={field} value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All stages</option><option value="due">Follow-ups due</option><option value="priority">Priority</option><option value="needs_info">Needs information</option>{Object.entries(stages).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></div>
+      <select aria-label="Filter enquiries" className={field} value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All stages</option><option value="due">Follow-ups due</option><option value="callback_due">Manual callbacks due</option><option value="triage">Needs owner or next action</option><option value="priority">Priority</option><option value="needs_info">Needs information</option>{Object.entries(stages).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></div>
       {error?<div className="lead-empty" role="alert"><AlertCircle/><h3>Unable to load enquiries</h3><p>{error}</p><button className="lead-secondary" onClick={()=>setRevision(v=>v+1)}>Try again</button></div>:
       loading?<div className="lead-empty" role="status">Loading enquiries…</div>:
       rows.length===0?<div className="lead-empty"><Inbox size={30}/><h3>{leads.length?'No matching enquiries':'Your inbox is ready'}</h3><p>{leads.length?'Try another search or stage filter.':'Add a missed call or record your first customer enquiry.'}</p>{!leads.length&&<button className="lead-primary" onClick={()=>setEditor(null)}><Plus size={16}/>Add first enquiry</button>}</div>:
@@ -322,10 +368,10 @@ export function LeadInboxView({businessId,onRefresh,clientMode=false,timeZone}:{
               return <> · <span className={`font-semibold ${cls}`}>{label}</span></>;
             })()}
           </small>
-          <small className="lead-qualification-row">{qualification.label}{qualificationActionLabels[qualification.action]!==qualification.label?' · '+qualificationActionLabels[qualification.action]:''}{qualification.priority?' · Priority flagged':''}</small>
+          <small className="lead-qualification-row">{qualification.label}{qualificationActionLabels[qualification.action]!==qualification.label?' · '+qualificationActionLabels[qualification.action]:''}{qualification.priority?' · Priority flagged':''}{needsOwnership(l)?' · No owner':''}{needsNextAction(l)?' · No scheduled next action':''}</small>
         </span>
         <span className={'lead-badge lead-badge-'+l.stage}>{stages[l.stage]}</span>
-        <span className="lead-due">{l.dueAt?<><CalendarClock size={15}/>{dateLabel(l.dueAt)}</>:l.phone&&!l.email?<><Phone size={15}/>Callback</>:'—'}</span>
+        <span className="lead-due lead-due-stack">{l.callbackDueAt&&<span><Phone size={15}/>Callback {dateLabel(l.callbackDueAt)}</span>}{l.dueAt&&<span><CalendarClock size={15}/>Follow-up {dateLabel(l.dueAt)}</span>}{!l.callbackDueAt&&!l.dueAt&&(l.phone&&!l.email?<span><Phone size={15}/>Manual callback</span>:'—')}</span>
         <ArrowUpRight className="lead-arrow" size={16}/>
       </button>})}</div>}
     </section>

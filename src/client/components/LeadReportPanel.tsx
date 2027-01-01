@@ -16,6 +16,8 @@ type Report={
   sources:Array<{source:string;total:number;won:number;lost:number}>;
   start:string;end:string;days:number;timeZone:string;currency:string;isSample:boolean;
   medianFirstSendMinutes:number|null;firstSendCoverage:number;revenue:RevenueMetrics;
+  callbacks:{due:number;reached:number;voicemail:number;noAnswer:number};
+  routing:{unassigned:number;unscheduled:number;needsRouting:number};
 };
 
 function money(amount:number,currency:string) {
@@ -83,7 +85,7 @@ export function LeadReportPanel({businessId,revision,defaultOpen=false}:{busines
         <div className="lead-report-metrics">
           <div><strong>{format(data.revenue.pipelineValue)}</strong><span>Unresolved pipeline value · {data.revenue.openQuoteCount} open and {data.revenue.repliedQuoteCount} replied quotes</span></div>
           <div><strong>{data.revenue.actionableQuoteCount}</strong><span>Unique quotes needing review · {data.revenue.overdueQuoteCount} due and {data.revenue.pendingApprovalQuoteCount} awaiting approval (may overlap)</span></div>
-          <div><strong>{data.revenue.actionableTotal}</strong><span>Total records needing review, including {data.revenue.actionableLeadCount} unconverted enquiries ({data.dueNow} due and {data.revenue.pendingApprovalLeadCount} awaiting approval; may overlap)</span></div>
+          <div><strong>{data.revenue.actionableTotal}</strong><span>Total records needing review, including {data.revenue.actionableLeadCount} unconverted enquiries ({data.dueNow} follow-ups due, {data.callbacks.due} callbacks due, and {data.revenue.pendingApprovalLeadCount} awaiting approval; may overlap)</span></div>
         </div>
         {data.revenue.pipelineWithoutValue>0&&<small>{data.revenue.pipelineWithoutValue} unresolved quote(s) have no reliable value and are excluded from pipeline value.</small>}
         <small>Pipeline value is not guaranteed revenue. A due quote is a review prompt, not permission or approval to send.</small>
@@ -94,6 +96,20 @@ export function LeadReportPanel({businessId,revision,defaultOpen=false}:{busines
           <div><strong>{data.medianFirstSendMinutes===null?'Not measured':data.medianFirstSendMinutes+' min'}</strong><span>Median time to first recorded accepted/sent email · coverage {data.firstSendCoverage} of {data.total}</span></div>
         </div>
         <small>Response timing measures only first recorded accepted/sent emails; calls, manual contact and unrecorded replies are not measured.</small>
+        <h3>Enquiry routing & ownership</h3>
+        <div className="lead-report-metrics">
+          <div><strong>{data.routing.needsRouting}</strong><span>Active enquiries needing routing review (unique)</span></div>
+          <div><strong>{data.routing.unassigned}</strong><span>Active enquiries with no owner recorded</span></div>
+          <div><strong>{data.routing.unscheduled}</strong><span>Active enquiries with no email or callback schedule recorded</span></div>
+        </div>
+        <small>Review these internally in Enquiries → Needs owner or next action. A missing schedule may be intentional and is not permission to contact. Counts may overlap with the actionable review metrics.</small>
+        <h3>Manual callback activity</h3>
+        <div className="lead-report-metrics">
+          <div><strong>{data.callbacks.due}</strong><span>Current manual callbacks due</span></div>
+          <div><strong>{data.callbacks.reached}</strong><span>Recorded calls where customer was reached</span></div>
+          <div><strong>{data.callbacks.voicemail+data.callbacks.noAnswer}</strong><span>Recorded voicemail or unanswered attempts ({data.callbacks.voicemail} voicemail, {data.callbacks.noAnswer} no answer)</span></div>
+        </div>
+        <small>Recorded outcomes in this period are entered by your team, not verified calls, unique customers or attributed revenue.</small>
         <h3>Current stages of enquiries received</h3>
         <div className="lead-action-row">{Object.entries(data.stages).map(([s,n])=><span className="lead-count" key={s}>{s.replaceAll('_',' ')} · {n}</span>)}</div>
         <h3>Source performance</h3>

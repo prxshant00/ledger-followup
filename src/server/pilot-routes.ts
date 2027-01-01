@@ -2,7 +2,7 @@ import type { Express, Request, Response, NextFunction } from 'express';
 import { installSignIn, installWorkspaceAccess } from './pilot-access.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getLeads, getLead, createLead, updateLead, leadAction, leadTimeline } from './pilot-leads.js';
+import { getLeads, getLead, createLead, updateLead, leadAction, leadTimeline, type LeadAction } from './pilot-leads.js';
 import { activeAiModel, aiConfigured, suggestEnquiry } from './pilot-ai.js';
 import {
   createVisualWorkflow,
@@ -323,8 +323,8 @@ export function installPilot(app:Express,db:AppDatabase) {
     });
   });
   app.post('/api/pilot/businesses/:id/leads/:leadId/:action',(req,res)=>{
-    const b=Number(req.params.id); if (!validId(req.params.id) || !validId(req.params.leadId) || !businessExists(db,b) || (typeof req.params.action!=='string' || !['reply','opt-out','note'].includes(req.params.action))) return fail(res,404,'Enquiry action not found.');
-    return workspaceLeadWrite(res,()=>leadAction(db,b,Number(req.params.leadId),req.params.action as 'reply'|'opt-out'|'note',req.body));
+    const b=Number(req.params.id); if (!validId(req.params.id) || !validId(req.params.leadId) || !businessExists(db,b) || (typeof req.params.action!=='string' || !['reply','opt-out','note','manual-callback'].includes(req.params.action))) return fail(res,404,'Enquiry action not found.');
+    return workspaceLeadWrite(res,()=>leadAction(db,b,Number(req.params.leadId),req.params.action as LeadAction,req.body));
   });
   app.get('/api/pilot/businesses/:id',(req,res)=>{
     const id=Number(req.params.id); if (!validId(req.params.id) || !businessExists(db,id)) return fail(res,404,'Business not found.');

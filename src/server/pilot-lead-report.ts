@@ -61,7 +61,26 @@ export function leadReport(db:AppDatabase,b:number,period:'week'|'month',now=new
     JOIN pilot_deliveries d ON d.quote_id=l.quote_id AND d.business_id=l.business_id
     WHERE l.business_id=? AND l.converted=0 AND l.stage NOT IN ('won','lost','quoted') AND q.status='open'
     AND d.state='awaiting_approval'`).all(b) as {quote_id:number}[];
-  const actionableLeads=new Set([...dueLeadRows,...pendingApprovalLeadRows].map(r=>r.quote_id));
+  const callbackDueRows=db.prepare(`SELECT l.quote_id FROM pilot_leads l JOIN quotes q
+    ON q.id=l.quote_id AND q.business_id=l.business_id
+    WHERE l.business_id=? AND l.converted=0 AND julianday(l.callback_due_at)<=julianday(?)
+    AND l.stage NOT IN ('won','lost','quoted') AND q.status NOT IN ('won','lost')`).all(b,end) as {quote_id:number}[];
+  const callbackCounts=db.prepare(`SELECT e.event_type,COUNT(*) n FROM quote_events e
+    JOIN pilot_leads l ON l.quote_id=e.quote_id AND l.business_id=e.business_id
+    WHERE e.business_id=? AND e.event_type IN ('manual_callback_reached','manual_callback_voicemail','manual_callback_no_answer')
+    AND julianday(e.created_at)>=julianday(?) AND julianday(e.created_at)<=julianday(?) GROUP BY e.event_type`).all(b,start,end) as {event_type:string;n:number}[];
+  const callbackCount=(event:string)=>callbackCounts.find(row=>row.event_type===event)?.n??0;
+  const callbacks={due:callbackDueRows.length,reached:callbackCount('manual_callback_reached'),
+    voicemail:callbackCount('manual_callback_voicemail'),noAnswer:callbackCount('manual_callback_no_answer')};
+  const routingRows=db.prepare(`SELECT l.quote_id,l.owner,l.due_at,l.callback_due_at FROM pilot_leads l
+    JOIN quotes q ON q.id=l.quote_id AND q.business_id=l.business_id
+    WHERE l.business_id=? AND l.converted=0 AND l.stage NOT IN ('won','lost','quoted')
+    AND q.status NOT IN ('won','lost')`).all(b) as {quote_id:number;owner:string;due_at:string|null;callback_due_at:string|null}[];
+  const unassigned=routingRows.filter(row=>!row.owner.trim());
+  const unscheduled=routingRows.filter(row=>!row.due_at && !row.callback_due_at);
+  const routing={unassigned:unassigned.length,unscheduled:unscheduled.length,
+    needsRouting:new Set([...unassigned,...unscheduled].map(row=>row.quote_id)).size};
+  const actionableLeads=new Set([...dueLeadRows,...pendingApprovalLeadRows,...callbackDueRows].map(r=>r.quote_id));
 
   // Only currently won quotes with an observed latest transition qualify.
   // Reopened/lost records aren't counted; historical/imported already-won rows
@@ -121,7 +140,7 @@ export function leadReport(db:AppDatabase,b:number,period:'week'|'month',now=new
   };
   return {period,days,start,end,timeZone,currency,isSample:business.isSample,total:rows.length,stages,
     sources:Object.values(sources).sort((a,b)=>b.total-a.total),followUpsSent:sent,dueNow:due,
-    medianFirstSendMinutes,firstSendCoverage:leadSendMinutes.length,revenue,
+    medianFirstSendMinutes,firstSendCoverage:leadSendMinutes.length,revenue,callbacks,routing,
     rows:rows.map(r=>({id:r.id,name:r.name,service:r.service,source:r.source,stage:['won','lost'].includes(r.status)?r.status:r.stage,createdAt:r.created_at}))};
 }
 export function leadReportCsv(report:ReturnType<typeof leadReport>) {
@@ -148,6 +167,15 @@ export function leadSummaryCsv(report:ReturnType<typeof leadReport>) {
     ['Current overdue quotes needing review',r.overdueQuoteCount],['Current quotes awaiting approval',r.pendingApprovalQuoteCount],
     ['Unique current quotes needing review',r.actionableQuoteCount],['Current unconverted enquiries due',report.dueNow],
     ['Current unconverted enquiries awaiting approval',r.pendingApprovalLeadCount],
+    ['Current active enquiries with no owner recorded',report.routing.unassigned],
+    ['Current active enquiries with no email or manual callback schedule',report.routing.unscheduled],
+    ['Unique current active enquiries needing routing review',report.routing.needsRouting],
+    ['Routing review','Check ownership and next actions internally; missing schedules are not permission to send or call. These indicators may overlap with other review counts.'],
+    ['Current manual callback reminders due',report.callbacks.due],
+    ['Manual callback records: customer reached',report.callbacks.reached],
+    ['Manual callback records: voicemail left',report.callbacks.voicemail],
+    ['Manual callback records: no answer',report.callbacks.noAnswer],
+    ['Callback methodology','Manually recorded outcomes on enquiries in the period; counts are attempts, not verified calls, unique customers or evidence of revenue.'],
     ['Unique current unconverted enquiries needing review',r.actionableLeadCount],
     ['Total current records needing review (quotes and leads)',r.actionableTotal],
     ['Median minutes from enquiry to first accepted/sent follow-up',report.medianFirstSendMinutes??'Not measured'],

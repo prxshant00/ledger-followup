@@ -123,6 +123,9 @@ export function initPilot(db: AppDatabase) {
   if (!settingsColumns.some(c=>c.name==='notify_due')) db.exec('ALTER TABLE pilot_settings ADD COLUMN notify_due INTEGER NOT NULL DEFAULT 1');
   const leadColumns = db.prepare('PRAGMA table_info(pilot_leads)').all() as any[];
   if (!leadColumns.some(c=>c.name==='revision')) db.exec('ALTER TABLE pilot_leads ADD COLUMN revision INTEGER NOT NULL DEFAULT 0');
+  if (!leadColumns.some(c=>c.name==='callback_due_at')) db.exec('ALTER TABLE pilot_leads ADD COLUMN callback_due_at TEXT');
+  if (!leadColumns.some(c=>c.name==='callback_revision')) db.exec('ALTER TABLE pilot_leads ADD COLUMN callback_revision INTEGER NOT NULL DEFAULT 0');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_lead_callback_due ON pilot_leads(business_id,callback_due_at)');
   const deliveryColumns = db.prepare('PRAGMA table_info(pilot_deliveries)').all() as any[];
   if (!deliveryColumns.some(c=>c.name==='lead_revision')) db.exec('ALTER TABLE pilot_deliveries ADD COLUMN lead_revision INTEGER');
   db.exec('DELETE FROM pilot_sessions WHERE expires<' + Date.now() + '; DELETE FROM pilot_limits WHERE expires<' + Math.floor(Date.now()/1000) + ';');
@@ -209,7 +212,7 @@ export function stopContact(db: AppDatabase, businessId: number, email: string, 
     // One business opt-out per address, with a timeline entry for every affected enquiry.
     quotes.forEach((q,index)=>logQuoteEvent(db,businessId,q.id,index?'contact_suppressed':'opt_out_stop','Email follow-ups stopped',now,reason));
   }
-  db.prepare(`UPDATE pilot_leads SET due_at=NULL,updated_at=? WHERE business_id=? AND due_at IS NOT NULL
+  db.prepare(`UPDATE pilot_leads SET due_at=NULL,callback_due_at=NULL,callback_revision=callback_revision+1,updated_at=? WHERE business_id=? AND (due_at IS NOT NULL OR callback_due_at IS NOT NULL)
     AND quote_id IN (SELECT id FROM quotes WHERE business_id=? AND lower(email)=?)`).run(now,businessId,businessId,normalized);
   db.prepare("UPDATE pilot_deliveries SET state='blocked',error=?,updated_at=? WHERE business_id=? AND state IN ('retry','simulated','queued','approved','awaiting_approval') AND quote_id IN (SELECT id FROM quotes WHERE business_id=? AND lower(email)=?)").run(reason,iso(),businessId,businessId,normalized);
 }
@@ -221,7 +224,7 @@ export function recordReply(db: AppDatabase, businessId: number, quoteId: number
   db.prepare("UPDATE quotes SET status=CASE WHEN status='open' THEN 'replied' ELSE status END,last_reply_at=?,updated_at=? WHERE id=? AND business_id=?").run(now,now,quoteId,businessId);
   db.prepare("UPDATE pilot_deliveries SET state='blocked',error='Customer replied',updated_at=? WHERE business_id=? AND quote_id=? AND state IN ('retry','simulated','queued','approved','awaiting_approval')").run(now,businessId,quoteId);
   db.prepare("INSERT INTO conversation_messages(business_id,quote_id,direction,channel,sender,recipient,body,delivery_mode,status,created_at) VALUES (?,?,'inbound_reply','email',?,?,?,'resend','received',?)").run(businessId,quoteId,replyEmail || '',q.name,body,now);
-  db.prepare("UPDATE pilot_leads SET stage=CASE WHEN converted=0 AND stage NOT IN ('won','lost') THEN 'follow_up_required' ELSE stage END,due_at=NULL,updated_at=? WHERE business_id=? AND quote_id=?").run(now,businessId,quoteId);
+  db.prepare("UPDATE pilot_leads SET stage=CASE WHEN converted=0 AND stage NOT IN ('won','lost') THEN 'follow_up_required' ELSE stage END,due_at=NULL,callback_due_at=NULL,callback_revision=callback_revision+1,updated_at=? WHERE business_id=? AND quote_id=?").run(now,businessId,quoteId);
   if (/^\s*(stop|unsubscribe|opt[ -]?out)\b/i.test(body) && replyEmail) stopContact(db,businessId,replyEmail,'Reply opt-out');
   logQuoteEvent(db,businessId,quoteId,'customer_replied','Customer reply recorded',now,body);
   createAlert(db,businessId,quoteId,'reply_received','Customer replied','Follow-ups have been stopped for this quote.',now);

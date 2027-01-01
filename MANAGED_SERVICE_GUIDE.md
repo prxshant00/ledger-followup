@@ -24,3 +24,11 @@ Use the rolling revenue recovery report for weekly and monthly status reviews. I
 Quote values are not collected revenue or profit. Association with a follow-up is not proof that Ledger caused the win. Compare outcomes against the client's starting baseline, record actual payments independently if needed, and ask the client which recovered opportunities would otherwise have been missed. Only share the aggregate summary export when a report does not require personal customer details.
 
 Before resale, confirm the customer's measurable results and their willingness to renew. Keep advanced providers optional; monitor actual hosting, provider and support costs rather than assuming every integration is free.
+
+### Manual callbacks without a phone API
+
+For an active enquiry with a valid phone number, open **Manual callback & next action** to plan a manual review time or record the outcome of a call placed outside Ledger. The callback reminder is independent of the email follow-up schedule; the **Callbacks due** filter shows overdue reminders, oldest first. Marking a customer reached clears the old email schedule and blocks pending drafts that have not started sending. It does not grant permission, place calls, transmit messages, or undo an already-sent email. Record customer contact preferences before outreach. Email opt-out or a recorded reply clears pending reminders; a new callback plan requires explicit review.
+
+Reports and the shareable summary CSV count recorded callback outcomes and due reminders without including notes or customer details. The counts are manually recorded attempts, not provider-verified calls, unique customers, job bookings or incremental revenue.
+
+Use **Needs routing** each day to find active enquiries with no named owner or no scheduled email/callback review. Assign an owner and select the next step, or intentionally leave it unscheduled when no outreach is appropriate. Reports count these as internal routing reviews, not approved contacts.

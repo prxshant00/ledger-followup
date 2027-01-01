@@ -148,7 +148,7 @@ function clientCanAccess(req: Request, businessId: number) {
     if (req.method === 'GET') return /^\/(leads|leads\/[1-9]\d*\/timeline|lead-report|approvals)$/.test(path);
     if (req.method === 'PATCH') return /^\/leads\/[1-9]\d*$/.test(path);
     if (req.method === 'POST')
-      return /^\/(leads|leads\/[1-9]\d*\/(reply|opt-out|note)|quotes\/[1-9]\d*\/(reply|opt-out))$/.test(path);
+      return /^\/(leads|leads\/[1-9]\d*\/(reply|opt-out|note|manual-callback)|quotes\/[1-9]\d*\/(reply|opt-out))$/.test(path);
   } else {
     if (req.method === 'GET')
       return /^\/(quotes|quotes\/[1-9]\d*\/messages|report|report\/export-csv)$/.test(path);
