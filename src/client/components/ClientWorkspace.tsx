@@ -17,6 +17,7 @@ import { currencyForTimeZone } from '../lib/format';
 import { LeadInboxView } from './LeadInboxView';
 import { PilotRecordReply } from './PilotRecordReply';
 import { ReportView } from './ReportView';
+import { RecoveryDeskPanel } from './RecoveryDeskPanel';
 
 export type Client = {
   id: number;
@@ -28,6 +29,7 @@ export type Client = {
   paused: boolean;
 };
 const tabs = [
+  ['recovery', 'Recovery desk', BarChart3],
   ['leads', 'Enquiries', Inbox],
   ['quotes', 'Quotes', FileText],
   ['drafts', 'Follow-ups', CalendarClock],
@@ -103,12 +105,12 @@ function Messages({ businessId, quoteId }: { businessId: number; quoteId: number
     </div>
   );
 }
-function QuoteRegister({ client }: { client: Client }) {
+function QuoteRegister({client,initialQuoteId}:{client:Client;initialQuoteId?:number|null}) {
   const b = client.businessId;
   const { data, status, refresh } = useResource(() => api.getQuotes(b), String(b));
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
-  const [selected, setSelected] = useState<number | null>(null);
+  const [selected, setSelected] = useState<number | null>(initialQuoteId??null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
   const money = new Intl.NumberFormat('en-GB', {
@@ -390,6 +392,8 @@ export function ClientWorkspace({
   brand: ReactNode;
 }) {
   const [tab, setTab] = useState<Tab>('leads');
+  const [focusLead,setFocusLead]=useState<number|null>(null);
+  const [focusQuote,setFocusQuote]=useState<number|null>(null);
   return (
     <div className="client-shell">
       <header>
@@ -408,7 +412,7 @@ export function ClientWorkspace({
                 type="button"
                 key={key}
                 aria-current={tab === key ? 'page' : undefined}
-                onClick={() => setTab(key)}
+                onClick={() => {setFocusLead(null);setFocusQuote(null);setTab(key);}}
               >
                 <Icon size={17} />
                 {title}
@@ -418,10 +422,11 @@ export function ClientWorkspace({
         </div>
       </header>
       <main className="client-wrap reveal-panel" key={tab}>
+        {tab==='recovery'&&<RecoveryDeskPanel key={client.businessId} businessId={client.businessId} onReviewApprovals={()=>setTab('drafts')} onReview={item=>{if(item.kind==='enquiry'){setFocusLead(item.id);setTab('leads');}else{setFocusQuote(item.id);setTab('quotes');}}}/>}
         {tab === 'leads' && (
-          <LeadInboxView businessId={client.businessId} clientMode timeZone={client.timeZone} />
+          <LeadInboxView businessId={client.businessId} clientMode timeZone={client.timeZone} initialLeadId={focusLead} onFocusHandled={()=>setFocusLead(null)}/>
         )}
-        {tab === 'quotes' && <QuoteRegister client={client} />}
+        {tab === 'quotes' && <QuoteRegister client={client} initialQuoteId={focusQuote}/>}
         {tab === 'drafts' && <DraftList client={client} />}
         {tab === 'reports' && <Reports client={client} />}
         {tab === 'account' && <Account client={client} />}

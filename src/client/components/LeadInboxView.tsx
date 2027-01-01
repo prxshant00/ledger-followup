@@ -306,7 +306,7 @@ function LeadEditor({lead,businessId,clientMode,timeZone,onClose,onSaved,onReloa
     </div>
   </dialog>;
 }
-export function LeadInboxView({businessId,onRefresh,clientMode=false,timeZone}:{businessId:number;clientMode?:boolean;timeZone:string;onRefresh?:()=>Promise<void>}) {
+export function LeadInboxView({businessId,onRefresh,clientMode=false,timeZone,initialLeadId,onFocusHandled}:{businessId:number;clientMode?:boolean;timeZone:string;onRefresh?:()=>Promise<void>;initialLeadId?:number|null;onFocusHandled?:()=>void}) {
   const [leads,setLeads]=useState<Lead[]>([]);
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState('');
@@ -330,6 +330,12 @@ export function LeadInboxView({businessId,onRefresh,clientMode=false,timeZone}:{
     const timer=window.setInterval(()=>{if(!document.hidden)void refresh();},30000);
     return ()=>{active=false;window.clearInterval(timer);};
   },[businessId,revision]);
+  useEffect(()=>{
+    if(initialLeadId==null||loading||error)return;
+    const record=leads.find(l=>l.id===initialLeadId);
+    if(record)setEditor(record);
+    onFocusHandled?.();
+  },[initialLeadId,loading,error,leads,onFocusHandled]);
   const now=Date.now();
   const due=leads.filter(l=>l.dueAt && Date.parse(l.dueAt)<=now && !['quoted','won','lost'].includes(l.stage)).length;
   const needsTriage=leads.filter(l=>needsOwnership(l)||needsNextAction(l)).length;

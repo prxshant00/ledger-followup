@@ -33,6 +33,7 @@ import {
   saveZapierConfig,
 } from './pilot-zapier.js';
 import { leadReport, leadReportCsv, leadSummaryCsv } from './pilot-lead-report.js';
+import { recoveryDesk,recoveryDeskCsv } from './pilot-recovery-desk.js';
 import { allowedWebhookUrl } from './webhook-transport.js';
 import type { AppDatabase } from './db.js';
 import { logQuoteEvent, createAlert } from './db.js';
@@ -274,6 +275,18 @@ export function installPilot(app:Express,db:AppDatabase) {
   app.get('/api/pilot/businesses/:id/leads',(req,res)=>{
     const b=Number(req.params.id); if (!validId(req.params.id) || !businessExists(db,b)) return fail(res,404,'Business not found.');
     return res.json(getLeads(db,b));
+  });
+  app.get('/api/pilot/businesses/:id/recovery-desk',(req,res)=>{
+    const b=Number(req.params.id);
+    if(!validId(req.params.id)||!businessExists(db,b))return fail(res,404,'Business not found.');
+    if(req.query.format!==undefined&&req.query.format!=='csv')return fail(res,400,'Invalid format.');
+    res.set('Cache-Control','no-store');
+    const desk=recoveryDesk(db,b);
+    if(req.query.format==='csv'){
+      res.set('Content-Disposition','attachment; filename="revenue-recovery-audit.csv"');
+      return res.type('text/csv').send(recoveryDeskCsv(desk));
+    }
+    return res.json(desk);
   });
   app.get('/api/pilot/businesses/:id/lead-report',(req,res)=>{
     const b=Number(req.params.id); if (!validId(req.params.id) || !businessExists(db,b)) return fail(res,404,'Business not found.');

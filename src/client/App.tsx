@@ -74,6 +74,7 @@ export function App() {
   const [integrationsSubTab, setIntegrationsSubTab] = useState<'zapier' | 'builder' | 'api'>('zapier');
   const [settingsSubTab, setSettingsSubTab] = useState<'report' | 'settings' | 'access'>('report');
   const [inboxQuoteId, setInboxQuoteId] = useState<number | null>(null);
+  const [recoveryLeadId,setRecoveryLeadId]=useState<number|null>(null);
 
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
   const [quotes, setQuotes] = useState<Quote[]>([]);
@@ -119,6 +120,7 @@ export function App() {
     setReport(null);
     setApprovalCount(0);
     setInboxQuoteId(null);
+    setRecoveryLeadId(null);
     setLoadError('');
   }, [selectedBusinessId]);
 
@@ -461,6 +463,11 @@ export function App() {
                       await api.resolveAlert(selectedBusiness.id, alertId);
                       await refreshBusinessData(selectedBusiness.id);
                     }}
+                    onReviewRecovery={(item) => {
+                      if(item.kind==='enquiry'){setRecoveryLeadId(item.id);setActiveTab('leads');}
+                      else {setInboxQuoteId(item.id);setQuotesSubTab('inbox');setActiveTab('quotes');}
+                    }}
+                    onReviewApprovals={()=>setActiveTab('autoreply')}
                     onNavigateLeads={() => setActiveTab('leads')}
                     onNavigateQuotes={() => { setQuotesSubTab('list'); setActiveTab('quotes'); }}
                     onNavigateInbox={() => { setQuotesSubTab('inbox'); setActiveTab('quotes'); }}
@@ -479,7 +486,7 @@ export function App() {
                   />
                 )}
 
-                {activeTab === 'leads' && <LeadInboxView timeZone={selectedBusiness.timeZone} key={selectedBusiness.id} businessId={selectedBusiness.id} onRefresh={() => refreshBusinessData(selectedBusiness.id)} />}
+                {activeTab === 'leads' && <LeadInboxView initialLeadId={recoveryLeadId} onFocusHandled={()=>setRecoveryLeadId(null)} timeZone={selectedBusiness.timeZone} key={selectedBusiness.id} businessId={selectedBusiness.id} onRefresh={() => refreshBusinessData(selectedBusiness.id)} />}
                 {activeTab === 'quotes' && (
                   <div className="space-y-5">
                     <div className="no-scrollbar flex w-fit max-w-full overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--card)] p-1 shadow-xs">

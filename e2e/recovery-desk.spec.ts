@@ -1,0 +1,65 @@
+import { test,expect } from '@playwright/test';
+
+test('recovery desk flags value without contacting, opens exact enquiry and quote on desktop and mobile',async({page,browser},info)=>{
+  const origin='http://127.0.0.1:43179';const headers={Origin:origin};
+  await page.goto('/');
+  await page.getByRole('button',{name:'Administrator',exact:true}).click();
+  await page.locator('input[autocomplete="current-password"]').fill('ledger-e2e-password-123');
+  await page.getByRole('button',{name:'Sign in',exact:true}).click();
+  const mobile=info.project.name==='mobile';
+  const nav=page.getByRole('navigation',{name:mobile?'Mobile navigation':'Main navigation'});
+  await expect(nav).toBeVisible();
+  const biz=await (await page.request.post('/api/businesses',{headers,data:{name:'Recovery fixture '+info.project.name,timeZone:'Europe/London',sendingHoursStart:'00:00',sendingHoursEnd:'23:59'}})).json();
+  const b='/api/pilot/businesses/'+biz.id;
+  const lead=await page.request.post(b+'/leads',{headers,data:{name:'Waiting recovery fixture',email:'waiting@example.test',service:'Maintenance',source:'Missed call',consent:false,dueAt:'2020-01-01T10:00:00Z'}});
+  expect(lead.status()).toBe(201);
+  const q=await page.request.post(b+'/leads',{headers,data:{name:'Quoted recovery fixture',email:'quoted@example.test',service:'Repair',source:'Referral',consent:false}});
+  expect(q.status()).toBe(201);
+  const quoteId=(await q.json()).id;
+  expect((await page.request.patch(b+'/leads/'+quoteId,{headers,data:{stage:'quoted',quoteValue:1250}})).status()).toBe(200);
+  expect((await page.request.post('/api/businesses/'+biz.id+'/quotes/'+quoteId+'/status',{headers,data:{status:'replied'}})).status()).toBe(200);
+  await page.reload();if(mobile)await page.getByRole('combobox',{name:'Select business'}).selectOption(String(biz.id));else await page.getByRole('button',{name:biz.name,exact:true}).click();
+  await nav.getByRole('button',{name:'Home',exact:true}).click();
+  const desk=page.getByRole('region',{name:'Find opportunities falling through the cracks'});
+  await expect(desk).toBeVisible();
+  await expect(desk.getByText('£1,250',{exact:true})).toBeVisible();
+  await expect(desk.getByText('Waiting recovery fixture · Maintenance')).toBeVisible();
+  await expect(desk.getByText('Quoted recovery fixture · Repair')).toBeVisible();
+  expect(await desk.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  await desk.getByLabel('Filter recovery reason').selectOption('customer_replied');
+  await expect(desk.getByText('Waiting recovery fixture · Maintenance')).toHaveCount(0);
+  await expect(desk.getByText('Quoted recovery fixture · Repair')).toBeVisible();
+  await desk.getByLabel('Filter recovery reason').selectOption('all');
+  const response=await page.request.get(b+'/recovery-desk?format=csv');expect(response.status()).toBe(200);
+  expect(await response.text()).not.toContain('Waiting recovery fixture');
+  await desk.getByRole('button',{name:'Review enquiry',exact:true}).click();
+  const editor=page.getByRole('dialog');await expect(editor.getByLabel('Customer name')).toHaveValue('Waiting recovery fixture');
+  await editor.getByRole('button',{name:'Close',exact:true}).click();
+  await nav.getByRole('button',{name:'Home',exact:true}).click();
+  await desk.getByRole('button',{name:'Review quote',exact:true}).click();
+  await expect(page.getByText('Quoted recovery fixture',{exact:true}).first()).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
+  const email='recovery-member-'+info.project.name+'@example.test';
+  const invite=await page.request.post(b+'/members',{headers,data:{email}});
+  expect(invite.status()).toBe(201);
+  const context=await browser.newContext({baseURL:origin,viewport:info.project.use.viewport||{width:1280,height:800},isMobile:mobile,hasTouch:mobile});
+  try{
+    const client=await context.newPage();
+    await client.goto('/#activate='+encodeURIComponent((await invite.json()).token));
+    await client.getByLabel('Email address').fill(email);
+    await client.locator('input[autocomplete="new-password"]').first().fill('fixture-recovery-123');
+    await client.locator('input[autocomplete="new-password"]').nth(1).fill('fixture-recovery-123');
+    await client.getByRole('button',{name:'Activate account'}).click();
+    const clientNav=client.getByRole('navigation',{name:'Workspace'});
+    await clientNav.getByRole('button',{name:'Recovery desk',exact:true}).click();
+    const clientDesk=client.getByRole('region',{name:'Find opportunities falling through the cracks'});
+    await expect(clientDesk.getByText('£1,250',{exact:true})).toBeVisible();
+    await clientDesk.getByRole('button',{name:'Review enquiry',exact:true}).click();
+    await expect(client.getByRole('dialog').getByLabel('Customer name')).toHaveValue('Waiting recovery fixture');
+    await client.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
+    await clientNav.getByRole('button',{name:'Recovery desk',exact:true}).click();
+    await clientDesk.getByRole('button',{name:'Review quote',exact:true}).click();
+    await expect(client.getByRole('button',{name:/Quoted recovery fixture/})).toHaveAttribute('aria-expanded','true');
+  }finally{await context.close();}
+
+});

@@ -135,6 +135,8 @@ test('clients see only their own data and cannot run, approve or configure deliv
     f.base,
     f.other + '/leads',
     f.other + '/lead-report?format=csv',
+    f.other + '/recovery-desk',
+    f.other + '/recovery-desk?format=csv',
     f.other + '/approvals',
     '/api/businesses/' + f.b + '/quotes',
     '/api/businesses/' + f.b + '/report',
@@ -172,6 +174,14 @@ test('clients see only their own data and cannot run, approve or configure deliv
   assert.equal(report.status, 200);
   assert.doesNotMatch(await report.text(), /Private customer/);
   assert.deepEqual(await (await f.request(f.base + '/leads', client)).json(), []);
+  const desk = await f.request(f.base + '/recovery-desk',client);
+  assert.equal(desk.status,200);
+  assert.equal(desk.headers.get('cache-control'),'no-store');
+  assert.deepEqual((await desk.json() as any).items,[]);
+  assert.equal((await f.request(f.base + '/recovery-desk')).status,401);
+  assert.equal((await f.request(f.base + '/recovery-desk?format=csv',client)).status,200);
+  assert.equal((await f.request(f.base + '/recovery-desk',client,'POST',{})).status,403);
+
 });
 
 test('clients can schedule, convert, record a reply and win a quote shared with their administrator', async (t) => {

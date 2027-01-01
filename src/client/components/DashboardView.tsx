@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Clock3, MessageSquare, PauseCircle, Play, Plus, Send, TrendingUp, Upload, Zap } from 'lucide-react';
 import type { Business, DashboardMetrics } from '../../shared/types';
 import { SpotlightCard } from './SpotlightCard';
+import { RecoveryDeskPanel } from './RecoveryDeskPanel';
+import type { RecoveryItem } from '../../shared/recovery-desk';
 
 interface DashboardViewProps {
   business: Business;
@@ -13,6 +15,8 @@ interface DashboardViewProps {
   onNavigateIntegrations: () => void;
   onTogglePause: () => Promise<void>;
   onRunNow: () => Promise<void>;
+  onReviewRecovery: (item: RecoveryItem) => void;
+  onReviewApprovals: () => void;
 }
 
 export function DashboardView({
@@ -25,6 +29,8 @@ export function DashboardView({
   onNavigateIntegrations,
   onTogglePause,
   onRunNow,
+  onReviewRecovery,
+  onReviewApprovals,
 }: DashboardViewProps) {
   const [pilotMode,setPilotMode]=useState<string>('Loading…');
   useEffect(()=>{
@@ -84,6 +90,8 @@ export function DashboardView({
           </button>
         </div>
       </div>
+
+      <RecoveryDeskPanel key={business.id} businessId={business.id} onReview={onReviewRecovery} onReviewApprovals={onReviewApprovals}/>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {stats.map((s) => (
