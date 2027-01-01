@@ -13,7 +13,7 @@ function ageLabel(minutes:number|null){
   return Math.floor(minutes/1440)+'d since recorded';
 }
 export function RecoveryDeskPanel({businessId,onReview,onReviewApprovals,canManage=true,onAddEnquiry,onImportQuotes}:{
-  businessId:number;onReview:(item:RecoveryItem)=>void;onReviewApprovals:()=>void;canManage?:boolean;onAddEnquiry?:()=>void;onImportQuotes?:()=>void;
+  businessId:number;onReview:(item:Pick<RecoveryItem,'id'|'kind'>)=>void;onReviewApprovals:()=>void;canManage?:boolean;onAddEnquiry?:()=>void;onImportQuotes?:()=>void;
 }){
   const [data,setData]=useState<RecoveryDesk|null>(null);
   const [error,setError]=useState('');
@@ -21,6 +21,7 @@ export function RecoveryDeskPanel({businessId,onReview,onReviewApprovals,canMana
   const [filter,setFilter]=useState<Filter>('all');
   const [reason,setReason]=useState<RecoveryReason|'all'>('all');
   const [page,setPage]=useState(0);
+  const [showPlanned,setShowPlanned]=useState(false),[planLimit,setPlanLimit]=useState(10);
   const url='/api/pilot/businesses/'+businessId+'/recovery-desk';
   useEffect(()=>{
     let active=true;const controller=new AbortController();let loading=false;
@@ -86,6 +87,11 @@ export function RecoveryDeskPanel({businessId,onReview,onReviewApprovals,canMana
           </li>)}
         </ul>}
       {pages>1&&<div className="flex items-center justify-between gap-2 mt-3"><button className="lead-secondary" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>Previous</button><span className="text-sm">Page {currentPage+1} of {pages}</span><button className="lead-secondary" disabled={currentPage===pages-1} onClick={()=>setPage(currentPage+1)}>Next</button></div>}
+      {data.plannedQuoteReviews.length>0&&<section aria-label="Planned quote reviews" className="mt-4 rounded-xl border border-[var(--border)] p-4">
+        <div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="font-semibold">Upcoming internal quote reviews · {data.plannedQuoteReviews.length}</h3><p className="text-xs text-[var(--muted)]">Future decision dates, separate from the daily queue. Existing draft and follow-up flags remain visible.</p></div><button type="button" aria-expanded={showPlanned} className="lead-secondary" onClick={()=>setShowPlanned(v=>!v)}>{showPlanned?'Hide planned reviews':'Show planned reviews'}</button></div>
+        {showPlanned&&<ul className="mt-3 divide-y divide-[var(--border)]" aria-label="Upcoming quote review list">{data.plannedQuoteReviews.slice(0,planLimit).map(p=><li key={p.id} className="py-3 flex flex-wrap items-center justify-between gap-2"><div className="min-w-0"><strong className="break-words">{p.name} · {p.service}</strong><p className="text-xs text-[var(--muted)] break-words">{p.reviewDate} · {p.owner}{p.alsoFlagged?' · Also flagged for review today':''}</p></div><button type="button" className="lead-secondary" onClick={()=>onReview({kind:'quote',id:p.id})}>Review planned quote</button></li>)}</ul>}
+        {showPlanned&&planLimit<data.plannedQuoteReviews.length&&<button type="button" className="lead-secondary mt-2" onClick={()=>setPlanLimit(n=>n+10)}>Show more</button>}
+      </section>}
       {data.totals.records===0&&<div className="mt-4 rounded-lg border border-[var(--border)] p-4">
         <h3 className="font-semibold">Start here</h3>
         <p className="text-sm text-[var(--muted)] mt-1">Capture today's enquiries and add the open quotes you already have. Connect your existing intake tools only when ready.</p>

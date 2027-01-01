@@ -16,6 +16,7 @@ import { api } from '../lib/api';
 import { currencyForTimeZone } from '../lib/format';
 import { LeadInboxView } from './LeadInboxView';
 import { PilotRecordReply } from './PilotRecordReply';
+import {QuoteReviewPlanPanel} from './QuoteReviewPlanPanel';
 import { ReportView } from './ReportView';
 import { RecoveryDeskPanel } from './RecoveryDeskPanel';
 
@@ -230,6 +231,7 @@ function QuoteRegister({client,initialQuoteId}:{client:Client;initialQuoteId?:nu
                     )}
                   </div>
                 </div>
+                {["open","replied"].includes(q.status)&&<QuoteReviewPlanPanel key={q.id+"-"+q.updatedAt+"-"+q.lastReplyAt} businessId={b} quoteId={q.id}/>}
                 <Messages businessId={b} quoteId={q.id} />
                 <PilotRecordReply
                   businessId={b}

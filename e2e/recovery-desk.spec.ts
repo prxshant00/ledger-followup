@@ -38,6 +38,27 @@ test('recovery desk flags value without contacting, opens exact enquiry and quot
   await nav.getByRole('button',{name:'Home',exact:true}).click();
   await desk.getByRole('button',{name:'Review quote',exact:true}).click();
   await expect(page.getByText('Quoted recovery fixture',{exact:true}).first()).toBeVisible();
+  const plan=page.getByRole('region',{name:'Internal quote review'});
+  await plan.getByRole('button',{name:'Plan internal review'}).click();
+  await plan.getByLabel('Review owner').fill('Office manager');
+  const dateInput=plan.getByLabel('Next review date');
+  const today=new Date((await dateInput.getAttribute('min'))+'T00:00:00Z');
+  const date=new Date(today.getTime()+2*86400000).toISOString().slice(0,10);
+  await dateInput.fill(date);
+  await plan.getByRole('button',{name:'Save internal review'}).click();
+  await expect(plan.getByText('Internal review planned. No customer message sent.')).toBeVisible();
+  await nav.getByRole('button',{name:'Home',exact:true}).click();
+  await expect(desk.getByText('Quoted recovery fixture · Repair',{exact:true})).toHaveCount(0);
+  const planned=desk.getByRole('region',{name:'Planned quote reviews'});
+  await planned.getByRole('button',{name:'Show planned reviews'}).click();
+  await expect(planned.getByText('Office manager',{exact:false})).toBeVisible();
+  await planned.getByRole('button',{name:'Review planned quote'}).click();
+  await expect(page.getByRole('region',{name:'Internal quote review'}).getByText('Office manager',{exact:false})).toBeVisible();
+  // A genuinely new recorded reply invalidates an earlier future date.
+  expect((await page.request.post(b+'/quotes/'+quoteId+'/reply',{headers,data:{body:'Synthetic reply after date was agreed'}})).status()).toBe(200);
+  await nav.getByRole('button',{name:'Home',exact:true}).click();
+  await expect(desk.getByText('Quoted recovery fixture · Repair',{exact:true})).toBeVisible();
+  await expect(desk.getByText('Internal quote review due or changed',{exact:true})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
   const email='recovery-member-'+info.project.name+'@example.test';
   const invite=await page.request.post(b+'/members',{headers,data:{email}});
@@ -60,6 +81,17 @@ test('recovery desk flags value without contacting, opens exact enquiry and quot
     await clientNav.getByRole('button',{name:'Recovery desk',exact:true}).click();
     await clientDesk.getByRole('button',{name:'Review quote',exact:true}).click();
     await expect(client.getByRole('button',{name:/Quoted recovery fixture/})).toHaveAttribute('aria-expanded','true');
+    const clientPlan=client.getByRole('region',{name:'Internal quote review'});
+    await expect(clientPlan.getByText(/Quote changed or a new reply arrived/)).toBeVisible();
+    await clientPlan.getByRole('button',{name:'Edit internal review'}).click();
+    await clientPlan.getByLabel('Review owner').fill('Client office');
+    await clientPlan.getByLabel('Next review date').fill(date);
+    await clientPlan.getByRole('button',{name:'Save internal review'}).click();
+    await expect(clientPlan.getByText('Internal review planned. No customer message sent.')).toBeVisible();
+    await clientNav.getByRole('button',{name:'Recovery desk',exact:true}).click();
+    const clientPlanned=clientDesk.getByRole('region',{name:'Planned quote reviews'});
+    await clientPlanned.getByRole('button',{name:'Show planned reviews'}).click();
+    await expect(clientPlanned.getByText(/Client office/)).toBeVisible();
   }finally{await context.close();}
 
 });

@@ -488,3 +488,25 @@ test('quote intake template is available, preview never persists or runs workflo
   const client=cookieOf(await f.activate((await f.invite()).token));
   assert.equal((await f.request(url,client,'POST',{csvText:csv,preview:true})).status,403);
 });
+
+test('internal quote review plan writes are scoped, CSRF-protected and do not change delivery permissions',async(t)=>{
+  const f=await fixture(t);
+  const one=(await(await f.request(f.base+'/leads',f.admin,'POST',{...lead,name:'Quote plan fixture'})).json()) as any;
+  assert.equal((await f.request(f.base+'/leads/'+one.id,f.admin,'PATCH',{stage:'quoted',quoteValue:450})).status,200);
+  const other=(await(await f.request(f.other+'/leads',f.admin,'POST',{...lead,name:'Other workspace quote'})).json()) as any;
+  assert.equal((await f.request(f.other+'/leads/'+other.id,f.admin,'PATCH',{stage:'quoted',quoteValue:900})).status,200);
+  const url=f.base+'/quotes/'+one.id+'/review-plan',foreign=f.other+'/quotes/'+other.id+'/review-plan';
+  assert.equal((await f.request(url)).status,401);
+  const client=cookieOf(await f.activate((await f.invite()).token));
+  assert.equal((await f.request(foreign,client)).status,403);
+  assert.equal((await f.request(foreign,client,'POST',{action:'save'})).status,403);
+  assert.equal((await f.request(f.base+'/quotes/'+other.id+'/review-plan',client)).status,404);
+  const state=(await(await f.request(url,client)).json()) as any;
+  const payload={action:'save',version:state.version,owner:'Office',reviewDate:state.today};
+  assert.equal((await f.request(url,client,'POST',payload,'https://wrong.example')).status,403);
+  assert.equal((await f.request(url,client,'POST',payload)).status,200);
+  assert.equal((await f.request(url,client,'POST',payload)).status,409);
+  const actual=f.db.prepare('SELECT status,consent FROM quotes WHERE id=?').get(one.id);
+  assert.equal(actual?.status,'open');assert.equal(actual?.consent,1);
+  assert.equal(f.db.prepare('SELECT COUNT(*) n FROM outbox_messages WHERE quote_id=?').get(one.id)?.n,0);
+});

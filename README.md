@@ -1,6 +1,6 @@
 # Ledger · Revenue recovery for service businesses
 
-Ledger is a focused revenue recovery workspace for quote-driven service businesses. Keep your existing lead sources and quoting tools: capture enquiries and open estimates, use the **Recovery Desk** to find records that need action, and run a fixed-cohort **14-day recovery pilot** to compare recorded outcomes with the starting audit. Use **Enquiries** to assign owners, plan callbacks, record replies, and convert enquiries to quotes. Actual quote values and observed win transitions are reported as estimates and evidence, never guaranteed recovered revenue.
+Ledger is a focused revenue recovery workspace for quote-driven service businesses. Keep your existing lead sources and quoting tools: capture enquiries and open estimates, use the **Recovery Desk** to find records that need action, plan the next internal quote review with an owner/date, and run a fixed-cohort **14-day recovery pilot** to compare recorded outcomes with the starting audit. Use **Enquiries** to assign owners, plan callbacks, record replies, and convert enquiries to quotes. Actual quote values and observed win transitions are reported as estimates and evidence, never guaranteed recovered revenue.
 
 One administrator manages all businesses. You can run Ledger entirely as an agency or invite individual clients into their own business. Each client login and each business API key has access to one business. There is no public registration or subscription billing.
 

@@ -146,10 +146,10 @@ function clientCanAccess(req: Request, businessId: number) {
   if (!match || match[2] !== String(businessId)) return false;
   const path = match[3];
   if (match[1]) {
-    if (req.method === 'GET') return /^\/(leads|leads\/[1-9]\d*\/timeline|lead-report|recovery-desk|recovery-sprints|recovery-sprints\/[1-9]\d*|approvals)$/.test(path);
+    if (req.method === 'GET') return /^\/(leads|leads\/[1-9]\d*\/timeline|lead-report|recovery-desk|recovery-sprints|recovery-sprints\/[1-9]\d*|quotes\/[1-9]\d*\/review-plan|approvals)$/.test(path);
     if (req.method === 'PATCH') return /^\/leads\/[1-9]\d*$/.test(path);
     if (req.method === 'POST')
-      return /^\/(leads|leads\/[1-9]\d*\/(reply|opt-out|note|manual-callback)|quotes\/[1-9]\d*\/(reply|opt-out))$/.test(path);
+      return /^\/(leads|leads\/[1-9]\d*\/(reply|opt-out|note|manual-callback)|quotes\/[1-9]\d*\/(reply|opt-out|review-plan))$/.test(path);
   } else {
     if (req.method === 'GET')
       return /^\/(quotes|quotes\/[1-9]\d*\/messages|report|report\/export-csv)$/.test(path);

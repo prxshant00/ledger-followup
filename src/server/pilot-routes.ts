@@ -35,6 +35,7 @@ import {
 import { leadReport, leadReportCsv, leadSummaryCsv } from './pilot-lead-report.js';
 import { recoveryDesk,recoveryDeskCsv } from './pilot-recovery-desk.js';
 import { initRecoverySprints,getRecoverySprints,getRecoverySprint,startRecoverySprint,finishRecoverySprint,recoverySprintCsv } from './pilot-recovery-sprint.js';
+import {initQuoteReviewPlans,getQuoteReviewPlan,saveQuoteReviewPlan} from './pilot-quote-review.js';
 import { allowedWebhookUrl } from './webhook-transport.js';
 import type { AppDatabase } from './db.js';
 import { logQuoteEvent, createAlert } from './db.js';
@@ -83,6 +84,7 @@ function validateQuote(body:any,partial:boolean):string | null {
 export function installPilot(app:Express,db:AppDatabase) {
   initPilot(db);
   initRecoverySprints(db);
+  initQuoteReviewPlans(db);
   initVisualWorkflows(db);
   initPilotAgent(db);
   initPilotZapier(db);
@@ -277,6 +279,17 @@ export function installPilot(app:Express,db:AppDatabase) {
   app.get('/api/pilot/businesses/:id/leads',(req,res)=>{
     const b=Number(req.params.id); if (!validId(req.params.id) || !businessExists(db,b)) return fail(res,404,'Business not found.');
     return res.json(getLeads(db,b));
+  });
+  app.get('/api/pilot/businesses/:id/quotes/:quoteId/review-plan',(req,res)=>{
+    if(!validId(req.params.id)||!validId(req.params.quoteId))return fail(res,404,'Quote not found.');
+    const plan=getQuoteReviewPlan(db,Number(req.params.id),Number(req.params.quoteId));
+    if(!plan)return fail(res,404,'Quote not found.');
+    res.set('Cache-Control','no-store');return res.json(plan);
+  });
+  app.post('/api/pilot/businesses/:id/quotes/:quoteId/review-plan',(req,res)=>{
+    if(!validId(req.params.id)||!validId(req.params.quoteId))return fail(res,404,'Quote not found.');
+    const result=saveQuoteReviewPlan(db,Number(req.params.id),Number(req.params.quoteId),req.body);
+    return res.status(result.status).json(result.body);
   });
   app.get('/api/pilot/businesses/:id/recovery-sprints',(req,res)=>{
     const b=Number(req.params.id);if(!validId(req.params.id)||!businessExists(db,b))return fail(res,404,'Business not found.');

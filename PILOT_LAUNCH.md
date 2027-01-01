@@ -17,7 +17,7 @@ Sell a managed, low-friction **14-day recovery pilot**, not an all-in-one CRM or
 1. Capture/import existing enquiries and quotes into an isolated business workspace.
 2. Run a Recovery Desk audit: group evidence-based reasons for review and count each quoted value once.
 3. Start the fixed-cohort pilot; the starting list and recorded amount become a benchmark.
-4. Work the same daily desk. Assign the enquiry owner, record the real callback/reply or next review, use existing approval-gated follow-ups where authorized, and reconcile quote outcomes.
+4. Work the same daily desk. Assign the enquiry owner, record the real callback/reply or next review, and give open/replied quotes an explicit internal review owner and date. The upcoming review list returns the quote to the desk when due or after a new reply or material change. This never changes approved customer-send schedules or grants contact permission. Use existing approval-gated follow-ups where authorized, then reconcile quote outcomes.
 5. Show how many starting records are currently won/lost, still flagged, no longer flagged but open, or removed. For currently won starting records with an observed transition during the pilot, show the recorded quote value at that transition (not a claim of caused revenue).
 6. Finish the pilot, freeze the aggregate evidence, and share the report. Continue working the desk for new arrivals throughout.
 

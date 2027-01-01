@@ -16,7 +16,7 @@ interface DashboardViewProps {
   onNavigateIntegrations: () => void;
   onTogglePause: () => Promise<void>;
   onRunNow: () => Promise<void>;
-  onReviewRecovery: (item: RecoveryItem) => void;
+  onReviewRecovery: (item: Pick<RecoveryItem,'id'|'kind'>) => void;
   onReviewApprovals: () => void;
 }
 
