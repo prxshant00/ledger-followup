@@ -7,6 +7,7 @@ import {
   ChevronDown,
   FileText,
   Inbox,
+  Plus,
   Search,
   UserRound,
   X,
@@ -254,6 +255,16 @@ function DraftList({ client }: { client: Client }) {
     () => read<Draft[]>('/api/pilot/businesses/' + client.businessId + '/approvals'),
     String(client.businessId)
   );
+  const pending=data?.filter(d=>d.state==='awaiting_approval')??[];
+  const previews=data?.filter(d=>d.state==='simulated')??[];
+  const messageCard=(d:Draft)=><article className="saas-card grid gap-3 p-6 [overflow-wrap:anywhere]" key={d.id}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>{d.payload.to}</span>
+            <span className="lead-badge">{d.state==='simulated'?'Test preview':'Awaiting approval'}</span>
+          </div>
+          <h2 className="text-xl font-semibold">{d.payload.subject}</h2>
+          <p className="whitespace-pre-wrap">{d.payload.body}</p>
+        </article>;
   return (
     <div className="lead-workspace">
       <div className="lead-heading">
@@ -267,25 +278,19 @@ function DraftList({ client }: { client: Client }) {
         </button>
       </div>
       {status}
-      {data?.length === 0 && (
+      {data && pending.length === 0 && (
         <section className="saas-card lead-empty">
           <CalendarClock />
-          <h3>No pending follow-ups</h3>
-          <p>Set a due time on a consented enquiry to schedule a draft.</p>
+          <h3>No drafts awaiting approval</h3>
+          <p>Your administrator will review new consented email drafts when ready.</p>
         </section>
       )}
-      {data?.map((d) => (
-        <article className="saas-card grid gap-3 p-6 [overflow-wrap:anywhere]" key={d.id}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span>{d.payload.to}</span>
-            <span className="lead-badge">
-              {d.state === 'simulated' ? 'Test preview' : 'Awaiting approval'}
-            </span>
-          </div>
-          <h2 className="text-xl font-semibold">{d.payload.subject}</h2>
-          <p className="whitespace-pre-wrap">{d.payload.body}</p>
-        </article>
-      ))}
+      {data&&pending.length>0&&<p role="status">{pending.length} awaiting administrator approval</p>}
+      {pending.map(messageCard)}
+      {previews.length>0&&<details className="saas-card p-4">
+        <summary className="cursor-pointer font-semibold">Test previews · {previews.length} (not sent)</summary>
+        <div className="mt-3 grid gap-3">{previews.map(messageCard)}</div>
+      </details>}
     </div>
   );
 }
@@ -394,11 +399,13 @@ export function ClientWorkspace({
   logout: ReactNode;
   brand: ReactNode;
 }) {
-  const [tab, setTab] = useState<Tab>('leads');
+  const [tab, setTab] = useState<Tab>('recovery');
+  const [createLead,setCreateLead]=useState(false);
   const [focusLead,setFocusLead]=useState<number|null>(null);
   const [focusQuote,setFocusQuote]=useState<number|null>(null);
   return (
     <div className="client-shell">
+      <a href="#client-main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[60] focus:rounded-lg focus:border focus:border-[var(--brand)] focus:bg-[var(--card)] focus:px-4 focus:py-2 focus:text-sm">Skip to main content</a>
       <header>
         <div className="client-wrap">
           <div className="client-top">
@@ -415,19 +422,24 @@ export function ClientWorkspace({
                 type="button"
                 key={key}
                 aria-current={tab === key ? 'page' : undefined}
-                onClick={() => {setFocusLead(null);setFocusQuote(null);setTab(key);}}
+                onClick={() => {setCreateLead(false);setFocusLead(null);setFocusQuote(null);setTab(key);}}
               >
-                <Icon size={17} />
+                <Icon size={17} aria-hidden="true" />
                 {title}
               </button>
             ))}
           </nav>
         </div>
       </header>
-      <main className="client-wrap reveal-panel" key={tab}>
-        {tab==='recovery'&&<RecoveryDeskPanel key={client.businessId} businessId={client.businessId} canManage={false} onAddEnquiry={()=>setTab('leads')} onImportQuotes={()=>setTab('quotes')} onReviewApprovals={()=>setTab('drafts')} onReview={item=>{if(item.kind==='enquiry'){setFocusLead(item.id);setTab('leads');}else{setFocusQuote(item.id);setTab('quotes');}}}/>}
+      <main id="client-main" tabIndex={-1} className="client-wrap reveal-panel" key={tab}>
+        {tab==='recovery'&&<>
+          <div className="lead-heading mb-4">
+            <div><h1>Today's work</h1><p>Review what needs attention or record a new enquiry.</p></div>
+            <button type="button" className="lead-primary" onClick={()=>{setFocusLead(null);setCreateLead(true);setTab('leads');}}><Plus size={17} aria-hidden="true"/>Add enquiry</button>
+          </div>
+          <RecoveryDeskPanel key={client.businessId} businessId={client.businessId} canManage={false} onAddEnquiry={()=>setTab('leads')} onImportQuotes={()=>setTab('quotes')} onReviewApprovals={()=>setTab('drafts')} onReview={item=>{if(item.kind==='enquiry'){setCreateLead(false);setFocusLead(item.id);setTab('leads');}else{setFocusQuote(item.id);setTab('quotes');}}}/></>}
         {tab === 'leads' && (
-          <LeadInboxView businessId={client.businessId} clientMode timeZone={client.timeZone} initialLeadId={focusLead} onFocusHandled={()=>setFocusLead(null)}/>
+          <LeadInboxView businessId={client.businessId} clientMode timeZone={client.timeZone} initialLeadId={focusLead} initialCreate={createLead} onFocusHandled={()=>setFocusLead(null)} onCreateHandled={()=>setCreateLead(false)}/>
         )}
         {tab === 'quotes' && <QuoteRegister client={client} initialQuoteId={focusQuote}/>}
         {tab === 'drafts' && <DraftList client={client} />}

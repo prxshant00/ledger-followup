@@ -69,7 +69,7 @@ export function RecoveryDeskPanel({businessId,onReview,onReviewApprovals,canMana
           </select>
         </label>
       </div>
-      {!items.length?<div className="mt-4 rounded-xl border border-dashed border-[var(--border)] p-6 text-center text-[var(--muted)]"><ShieldCheck className="mx-auto mb-2 text-[var(--success)]" size={26}/><strong className="text-[var(--foreground)]">No matching review items</strong><p>Import or capture enquiries and quotes, then check this desk regularly. This view only reflects records captured in Ledger.</p></div>:
+      {!items.length?<div className="mt-4 rounded-xl border border-dashed border-[var(--border)] p-6 text-center text-[var(--muted)]"><ShieldCheck className="mx-auto mb-2 text-[var(--success)]" size={26}/><strong className="text-[var(--foreground)]">{data.totals.records===0?'No recorded items need review right now':'No items match these filters'}</strong><p>{data.totals.records===0?'Keep recording enquiries and quotes. This view only reflects records captured in Ledger.':'Choose All review items and All reasons to see the full queue.'}</p></div>:
         <ul className="mt-4 divide-y divide-[var(--border)] border-y border-[var(--border)]" aria-label="Recovery review queue">
           {items.slice(currentPage*pageSize,(currentPage+1)*pageSize).map(item=><li key={item.id} className="flex flex-col sm:flex-row sm:items-start gap-3 py-4 min-w-0">
             <div className="min-w-0 flex-1">
@@ -82,7 +82,7 @@ export function RecoveryDeskPanel({businessId,onReview,onReviewApprovals,canMana
             </div>
             <div className="flex flex-wrap gap-2 sm:justify-end">
               <button type="button" className="lead-secondary" onClick={()=>onReview(item)}>Review {item.kind} <ArrowUpRight size={16} aria-hidden="true"/></button>
-              {item.reasons.includes('approval_waiting')&&<button type="button" className="lead-secondary" onClick={onReviewApprovals}>View approvals</button>}
+              {item.reasons.includes('approval_waiting')&&<button type="button" className="lead-secondary" onClick={onReviewApprovals}>{canManage?'View approvals':'View follow-ups'}</button>}
             </div>
           </li>)}
         </ul>}

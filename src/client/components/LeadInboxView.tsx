@@ -306,14 +306,15 @@ function LeadEditor({lead,businessId,clientMode,timeZone,onClose,onSaved,onReloa
     </div>
   </dialog>;
 }
-export function LeadInboxView({businessId,onRefresh,clientMode=false,timeZone,initialLeadId,onFocusHandled}:{businessId:number;clientMode?:boolean;timeZone:string;onRefresh?:()=>Promise<void>;initialLeadId?:number|null;onFocusHandled?:()=>void}) {
+export function LeadInboxView({businessId,onRefresh,clientMode=false,timeZone,initialLeadId,onFocusHandled,initialCreate=false,onCreateHandled}:{businessId:number;clientMode?:boolean;timeZone:string;onRefresh?:()=>Promise<void>;initialLeadId?:number|null;onFocusHandled?:()=>void;initialCreate?:boolean;onCreateHandled?:()=>void}) {
   const [leads,setLeads]=useState<Lead[]>([]);
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState('');
   const [search,setSearch]=useState('');
   const [filter,setFilter]=useState('all');
-  const [editor,setEditor]=useState<Lead|null|undefined>(undefined);
+  const [editor,setEditor]=useState<Lead|null|undefined>(initialCreate?null:undefined);
   const [revision,setRevision]=useState(0);
+  useEffect(()=>{if(initialCreate)onCreateHandled?.();},[initialCreate,onCreateHandled]);
   useEffect(()=>{
     let active=true;
     let loadingNow=false;

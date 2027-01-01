@@ -22,7 +22,7 @@ export function PilotLogout({compact=false}:{compact?:boolean}) {
 }
 type Approval={id:number;quoteId:number;state:string;payload:{to:string;subject:string;body:string}};
 type Status={sample?:boolean;aiConfigured?:boolean;aiModel?:string;webhookHosts?:string[];live:boolean;notifyNew:boolean;notifyDue:boolean;ready:boolean;webhookUrl:string;audienceId:string;keys:Array<{id:number;revoked:number}>;events:Array<{id:string;type:string;state:string}>};
-export function PilotPanel({businessId,section}:{businessId:number;section:'approvals'|'integrations'|'settings'}) {
+export function PilotPanel({businessId,section,onApprovalCount}:{businessId:number;section:'approvals'|'integrations'|'settings';onApprovalCount?:(count:number)=>void}) {
   const [status,setStatus]=useState<Status|null>(null);
   const [approvals,setApprovals]=useState<Approval[]>([]);
   const [url,setUrl]=useState('');
@@ -33,9 +33,11 @@ export function PilotPanel({businessId,section}:{businessId:number;section:'appr
   const [secret,setSecret]=useState('');
   const [copiedSecret,setCopiedSecret]=useState(false);
   const base='/api/pilot/businesses/'+businessId;
+  const pending=approvals.filter(a=>a.state==='awaiting_approval');
+  const previews=approvals.filter(a=>a.state==='simulated');
   async function refresh() {
     const [s,a]=await Promise.all([call<Status>(base),call<Approval[]>(base+'/approvals')]);
-    setStatus(s); setNotifyNew(s.notifyNew); setNotifyDue(s.notifyDue); setUrl(s.webhookUrl); setAudience(s.audienceId); setApprovals(a);
+    setStatus(s); setNotifyNew(s.notifyNew); setNotifyDue(s.notifyDue); setUrl(s.webhookUrl); setAudience(s.audienceId); setApprovals(a); onApprovalCount?.(a.filter(d=>d.state==='awaiting_approval').length);
   }
   useEffect(()=>{setSecret('');setNotice('');void refresh().catch(e=>setNotice(String(e)));},[businessId]);
   async function action(fn:()=>Promise<void>) {
@@ -47,7 +49,7 @@ export function PilotPanel({businessId,section}:{businessId:number;section:'appr
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><p className="text-xs font-semibold uppercase tracking-widest text-[var(--brand)]">Pilot controls</p>
         <h2 className="mt-1 text-xl font-semibold">{section==='approvals'?'Follow-up approvals':section==='integrations'?'API and webhooks':'Delivery mode'}</h2></div>
-      <span className="rounded-full bg-[var(--brand-soft)] px-3 py-1 text-xs font-semibold text-[var(--brand)]">{status?.live?'Live':'Test mode'}</span>
+      <span className="rounded-full bg-[var(--brand-soft)] px-3 py-1 text-xs font-semibold text-[var(--brand)]">{!status?'Mode unavailable':status.live?'Live':'Test mode'}</span>
     </div>
     {notice && <p role="status" className="rounded-lg bg-[var(--brand-soft)] px-3 py-2 text-sm text-[var(--foreground)]">{notice}</p>}
     {secret && <div className="break-all rounded-xl border border-[var(--warning)]/40 bg-[var(--warning-soft)] p-3.5 text-sm">
@@ -85,19 +87,25 @@ export function PilotPanel({businessId,section}:{businessId:number;section:'appr
     </>}
     {section==='approvals' && <>
       <p className="text-sm text-[var(--muted)]">Review each message before it can be sent. The scheduler checks due messages automatically.</p>
-      {!approvals.length && <p className="rounded-lg bg-[var(--card-elevated)] p-4 text-sm">No messages awaiting approval.</p>}
-      {approvals.map(a=><article key={a.id} className="space-y-2.5 rounded-xl border border-[var(--border)] bg-[var(--card-elevated)] p-4">
+      {!status&&!notice&&<p role="status">Loading follow-ups…</p>}
+      {status&&<p className="rounded-lg bg-[var(--card-elevated)] p-4 text-sm" role="status">{pending.length?pending.length+' awaiting approval':'No messages awaiting approval.'}</p>}
+      {pending.map(a=><article key={a.id} className="space-y-2.5 rounded-xl border border-[var(--border)] bg-[var(--card-elevated)] p-4 [overflow-wrap:anywhere]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs font-medium text-[var(--muted)]">Follow-up #{a.id} · <span className="text-[var(--foreground)]">{a.payload.to}</span></p>
-          <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${a.state==='simulated'?'bg-[var(--warning-soft)] text-[var(--warning)]':'bg-[var(--brand-soft)] text-[var(--brand)]'}`}>
-            {a.state==='simulated'?'Test preview':'Awaiting approval'}
-          </span>
+          <span className="rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide bg-[var(--brand-soft)] text-[var(--brand)]">Awaiting approval</span>
         </div>
         <h3 className="text-sm font-semibold">{a.payload.subject}</h3>
         <p className="whitespace-pre-wrap rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 text-sm leading-relaxed">{a.payload.body}</p>
-        {a.state==='simulated' ? <p className="text-xs text-[var(--muted)]">Test preview · no email will be sent while in Test mode.</p> : <div className="flex flex-wrap gap-2">{[true,false].map(approve=><button key={String(approve)} className={approve?'rounded-lg bg-[var(--brand)] px-3.5 py-2 text-sm font-semibold text-white hover:bg-[var(--brand-hover)]':button} onClick={()=>void action(async()=>{await call(base+'/approvals/'+a.id,{approve});setNotice(approve?'Approved for the scheduler.':'Message blocked.');})}>{approve?'Approve & Queue':'Block'}</button>)}</div>}
+        <div className="flex flex-wrap gap-2">{[true,false].map(approve=><button key={String(approve)} className={approve?'rounded-lg bg-[var(--brand)] px-3.5 py-2 text-sm font-semibold text-white hover:bg-[var(--brand-hover)]':button} onClick={()=>void action(async()=>{await call(base+'/approvals/'+a.id,{approve});setNotice(approve?'Approved for the scheduler.':'Message blocked.');})}>{approve?'Approve & Queue':'Block'}</button>)}</div>
       </article>)}
-      <button className={button} onClick={()=>void action(async()=>{await call('/api/scheduler/run',{businessId});setNotice('Checked due messages for this business.');})}>Check due messages</button>
+      {previews.length>0&&<details className="rounded-xl border border-[var(--border)] p-4">
+        <summary className="cursor-pointer font-semibold text-sm">Test previews · {previews.length} (not sent)</summary>
+        <div className="mt-3 space-y-3">{previews.map(a=><article key={a.id} className="rounded-lg border border-[var(--border)] p-4 [overflow-wrap:anywhere]">
+          <p className="text-xs text-[var(--muted)]">{a.payload.to} · Test preview</p><h3 className="font-semibold text-sm">{a.payload.subject}</h3><p className="mt-2 whitespace-pre-wrap text-sm">{a.payload.body}</p>
+        </article>)}</div>
+      </details>}
+      <button className={button} type="button" onClick={()=>{setNotice('');void refresh().catch(e=>setNotice(String(e)));}}>Refresh approvals</button>
+      <button className={button} disabled={!status} onClick={()=>void action(async()=>{await call('/api/scheduler/run',{businessId});setNotice('Checked due messages for this business.');})}>Check due messages</button>
     </>}
     {section==='integrations' && <>
       <p className="text-sm text-[var(--muted)]">Connect n8n or Zapier using a business-scoped key. Existing keys are revoked when you generate a replacement.</p>

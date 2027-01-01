@@ -103,6 +103,27 @@ test('local qualification guides approved email drafts, permission checks and cl
   await expect(dialog.getByLabel('Enquiry notes')).toHaveValue('Updated by teammate');
   await dialog.getByRole('button',{name:'Close',exact:true}).click();
 
+  await nav.getByRole('button',{name:'Approvals',exact:true}).click();
+  await expect(page.getByText('No messages awaiting approval.',{exact:true})).toBeVisible();
+  await expect(page.getByText('Test previews · 1 (not sent)',{exact:true})).toBeVisible();
+  await page.getByText('Test previews · 1 (not sent)',{exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Your enquiry',exact:true})).toBeVisible();
+  if(!mobile)await expect(nav.getByRole('button',{name:'Approvals',exact:true})).toHaveText('Approvals');
+  // UI-only fixture: a pending approval must stay above test previews; no live send.
+  const approvalUrl='**'+base+'/approvals';
+  await page.route(approvalUrl,async route=>{
+    const result=await route.fetch();
+    const rows=await result.json();
+    await route.fulfill({response:result,json:[...rows,{id:999999,quoteId:lead.id,state:'awaiting_approval',payload:{to:'synthetic@example.test',subject:'Synthetic pending message',body:'Fixture only'}}]});
+  });
+  await page.getByRole('button',{name:'Refresh approvals',exact:true}).click();
+  await expect(page.getByText('1 awaiting approval',{exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Synthetic pending message',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Approve & Queue',exact:true})).toHaveCount(1);
+  await page.unroute(approvalUrl);
+  await page.getByRole('button',{name:'Refresh approvals',exact:true}).click();
+  await expect(page.getByText('No messages awaiting approval.',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Approve & Queue',exact:true})).toHaveCount(0);
   const inviteEmail='qualification-member-'+info.project.name+'@example.test';
   const invite=await page.request.post(base+'/members',{headers,data:{email:inviteEmail}});
   expect(invite.status()).toBe(201);
@@ -115,7 +136,15 @@ test('local qualification guides approved email drafts, permission checks and cl
     await client.locator('input[autocomplete="new-password"]').first().fill('fixture-qualification-123');
     await client.locator('input[autocomplete="new-password"]').nth(1).fill('fixture-qualification-123');
     await client.getByRole('button',{name:'Activate account'}).click();
-    await expect(client.getByRole('navigation',{name:'Workspace'})).toBeVisible();
+    const clientNav=client.getByRole('navigation',{name:'Workspace'});
+    await expect(clientNav).toBeVisible();
+    await clientNav.getByRole('button',{name:'Follow-ups',exact:true}).click();
+    await expect(client.getByText('No drafts awaiting approval',{exact:true})).toBeVisible();
+    await expect(client.getByText('Test previews · 1 (not sent)',{exact:true})).toBeVisible();
+    await expect(client.getByRole('heading',{name:'Your enquiry',exact:true})).not.toBeVisible();
+    await client.getByText('Test previews · 1 (not sent)',{exact:true}).click();
+    await expect(client.getByRole('heading',{name:'Your enquiry',exact:true})).toBeVisible();
+    await clientNav.getByRole('button',{name:'Enquiries',exact:true}).click();
     await client.getByRole('button',{name:/Template fixture/}).click();
     const clientDialog=client.getByRole('dialog');
     const clientPanel=clientDialog.getByRole('region',{name:'Qualification checklist'});

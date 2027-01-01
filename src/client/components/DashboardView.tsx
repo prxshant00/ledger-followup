@@ -11,6 +11,7 @@ interface DashboardViewProps {
   metrics: DashboardMetrics;
   onResolveAlert: (alertId: number) => Promise<void>;
   onNavigateLeads: () => void;
+  onAddEnquiry: () => void;
   onNavigateQuotes: () => void;
   onNavigateInbox: () => void;
   onNavigateIntegrations: () => void;
@@ -25,6 +26,7 @@ export function DashboardView({
   metrics,
   onResolveAlert,
   onNavigateLeads,
+  onAddEnquiry,
   onNavigateQuotes,
   onNavigateInbox,
   onNavigateIntegrations,
@@ -57,7 +59,7 @@ export function DashboardView({
         <div className="relative">
           <div className="hero-eyebrow"><span /> {business.isSample?'Fictional demo workspace':'Business overview'}</div>
           <h1>{business.name}</h1>
-          <button type="button" className="lead-dashboard-link" onClick={onNavigateLeads}>Open enquiry inbox <span aria-hidden="true">→</span></button>
+          <button type="button" className="lead-dashboard-link" onClick={onAddEnquiry}>Add enquiry <span aria-hidden="true">→</span></button>
           <p className="hero-status">
             {business.isPaused ? (
               <span className="font-medium text-[var(--warning)]">Paused — no reminders will send</span>

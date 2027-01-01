@@ -295,14 +295,17 @@
     gap: 5px;
   }
   .client-shell nav {
-    gap: 0;
-    justify-content: space-between;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
   }
   .client-shell nav button {
     flex-direction: column;
     gap: 4px;
-    font-size: clamp(10px, 2.8vw, 13px);
-    padding: 6px 0 8px;
+    justify-content: center;
+    min-height: 48px;
+    font-size: 13px;
+    padding: 6px 2px 8px;
   }
   .client-quote-row {
     grid-template-columns: minmax(0, 1fr) auto auto 16px;

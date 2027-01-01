@@ -49,9 +49,9 @@ class ToolsBoundary extends Component<{children:ReactNode},{failed:boolean}>{
 }
 const NAV_META: Record<NavTab, { icon: typeof Home; short: string }> = {
   home: { icon: Home, short: 'Home' },
-  leads: { icon: Inbox, short: 'Leads' },
+  leads: { icon: Inbox, short: 'Enquiries' },
   quotes: { icon: MessageSquare, short: 'Quotes' },
-  autoreply: { icon: Bot, short: 'Replies' },
+  autoreply: { icon: Bot, short: 'Approvals' },
   integrations: { icon: Zap, short: 'Tools' },
   settings: { icon: Settings, short: 'Settings' },
 };
@@ -79,6 +79,7 @@ export function App() {
   const [integrationsSubTab, setIntegrationsSubTab] = useState<'zapier' | 'builder' | 'api'>('zapier');
   const [settingsSubTab, setSettingsSubTab] = useState<'report' | 'settings' | 'access'>('report');
   const [inboxQuoteId, setInboxQuoteId] = useState<number | null>(null);
+  const [createLead,setCreateLead]=useState(false);
   const [recoveryLeadId,setRecoveryLeadId]=useState<number|null>(null);
 
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
@@ -126,6 +127,7 @@ export function App() {
     setApprovalCount(0);
     setInboxQuoteId(null);
     setRecoveryLeadId(null);
+    setCreateLead(false);
     setLoadError('');
   }, [selectedBusinessId]);
 
@@ -153,7 +155,7 @@ export function App() {
       fetch(`/api/pilot/businesses/${bizId}/approvals`)
         .then((r) => (r.ok ? r.json() : []))
         .then((list) => {
-          if (requestNumber.current === requestId) setApprovalCount(Array.isArray(list) ? list.length : 0);
+          if (requestNumber.current === requestId) setApprovalCount(Array.isArray(list) ? list.filter(a=>a?.state==='awaiting_approval').length : 0);
         })
         .catch(() => {});
     },
@@ -299,11 +301,12 @@ export function App() {
                 Add
               </button>
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1 max-h-[35vh] overflow-y-auto">
               {businesses.length > 1 && (
                 <button
                   type="button"
                   onClick={() => setShowAllBusinesses(true)}
+                  aria-pressed={showAllBusinesses}
                   className={`flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-medium ${
                     showAllBusinesses
                       ? 'bg-[var(--brand-soft)] text-[var(--brand)]'
@@ -320,6 +323,7 @@ export function App() {
                   <button
                     key={biz.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => {
                       setShowAllBusinesses(false);
                       setSelectedBusinessId(biz.id);
@@ -469,11 +473,12 @@ export function App() {
                       await refreshBusinessData(selectedBusiness.id);
                     }}
                     onReviewRecovery={(item) => {
-                      if(item.kind==='enquiry'){setRecoveryLeadId(item.id);setActiveTab('leads');}
+                      if(item.kind==='enquiry'){setCreateLead(false);setRecoveryLeadId(item.id);setActiveTab('leads');}
                       else {setInboxQuoteId(item.id);setQuotesSubTab('inbox');setActiveTab('quotes');}
                     }}
                     onReviewApprovals={()=>setActiveTab('autoreply')}
                     onNavigateLeads={() => setActiveTab('leads')}
+                    onAddEnquiry={() => {setRecoveryLeadId(null);setCreateLead(true);setActiveTab('leads');}}
                     onNavigateQuotes={() => { setQuotesSubTab('list'); setActiveTab('quotes'); }}
                     onNavigateInbox={() => { setQuotesSubTab('inbox'); setActiveTab('quotes'); }}
                     onNavigateIntegrations={() => setActiveTab('integrations')}
@@ -491,7 +496,7 @@ export function App() {
                   />
                 )}
 
-                {activeTab === 'leads' && <LeadInboxView initialLeadId={recoveryLeadId} onFocusHandled={()=>setRecoveryLeadId(null)} timeZone={selectedBusiness.timeZone} key={selectedBusiness.id} businessId={selectedBusiness.id} onRefresh={() => refreshBusinessData(selectedBusiness.id)} />}
+                {activeTab === 'leads' && <LeadInboxView initialLeadId={recoveryLeadId} initialCreate={createLead} onCreateHandled={()=>setCreateLead(false)} onFocusHandled={()=>setRecoveryLeadId(null)} timeZone={selectedBusiness.timeZone} key={selectedBusiness.id} businessId={selectedBusiness.id} onRefresh={() => refreshBusinessData(selectedBusiness.id)} />}
                 {activeTab === 'quotes' && (
                   <div className="space-y-5">
                     <div className="no-scrollbar flex w-fit max-w-full overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--card)] p-1 shadow-xs">
@@ -503,6 +508,7 @@ export function App() {
                         <button
                           key={sub.id}
                           type="button"
+                          aria-pressed={quotesSubTab === sub.id}
                           onClick={() => setQuotesSubTab(sub.id as typeof quotesSubTab)}
                           className={`h-9 shrink-0 whitespace-nowrap rounded-lg px-4 text-sm font-medium ${
                             quotesSubTab === sub.id
@@ -545,7 +551,7 @@ export function App() {
                   </div>
                 )}
 
-                {activeTab === 'autoreply' && <PilotPanel key={selectedBusiness.id} businessId={selectedBusiness.id} section="approvals" />}
+                {activeTab === 'autoreply' && <PilotPanel key={selectedBusiness.id} businessId={selectedBusiness.id} section="approvals" onApprovalCount={count=>{if(currentBusiness.current===selectedBusiness.id)setApprovalCount(count);}} />}
                 {activeTab === 'integrations' && (
                   <div className="space-y-5">
                     <div className="no-scrollbar flex w-fit max-w-full overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--card)] p-1 shadow-xs">
@@ -557,6 +563,7 @@ export function App() {
                         <button
                           key={sub.id}
                           type="button"
+                          aria-pressed={integrationsSubTab === sub.id}
                           onClick={() => setIntegrationsSubTab(sub.id as typeof integrationsSubTab)}
                           className={`h-9 shrink-0 whitespace-nowrap rounded-lg px-4 text-sm font-medium ${
                             integrationsSubTab === sub.id
@@ -594,6 +601,7 @@ export function App() {
                         <button
                           key={sub.id}
                           type="button"
+                          aria-pressed={settingsSubTab === sub.id}
                           onClick={() => setSettingsSubTab(sub.id as typeof settingsSubTab)}
                           className={`h-9 shrink-0 whitespace-nowrap rounded-lg px-4 text-sm font-medium ${
                             settingsSubTab === sub.id
