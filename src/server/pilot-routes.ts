@@ -32,7 +32,7 @@ import {
   listZapierMcpTools,
   saveZapierConfig,
 } from './pilot-zapier.js';
-import { leadReport, leadReportCsv } from './pilot-lead-report.js';
+import { leadReport, leadReportCsv, leadSummaryCsv } from './pilot-lead-report.js';
 import { allowedWebhookUrl } from './webhook-transport.js';
 import type { AppDatabase } from './db.js';
 import { logQuoteEvent, createAlert } from './db.js';
@@ -128,9 +128,13 @@ export function installPilot(app:Express,db:AppDatabase) {
             const address = String(recipient).match(/<([^<>]+)>/)?.[1] || String(recipient);
             const match = /^reply\+([a-z0-9_-]{43})@/i.exec(address);
             if (!match || address.split('@')[1]?.toLowerCase() !== (process.env.LEDGER_REPLY_DOMAIN || '').toLowerCase()) continue;
-            const d = db.prepare("SELECT business_id,quote_id,json_extract(payload,'$.to') AS email FROM pilot_deliveries WHERE token=? AND first_attempt IS NOT NULL").get(match[1]) as any;
+            const d = db.prepare("SELECT id,business_id,quote_id,json_extract(payload,'$.to') AS email FROM pilot_deliveries WHERE token=? AND first_attempt IS NOT NULL").get(match[1]) as any;
             if (d && !matched.has(d.quote_id) && emailFrom(received.from || data.from) === String(d.email).toLowerCase()) {
               matched.add(d.quote_id);
+              // Only the verified provider callback records confirmed reply evidence.
+              // Manual reply records intentionally cannot establish this metric.
+              db.prepare('INSERT INTO pilot_confirmed_reply_receipts(business_id,quote_id,delivery_id,observed_at) VALUES (?,?,?,?)')
+                .run(d.business_id,d.quote_id,d.id,iso());
               recordReply(db,d.business_id,d.quote_id,String(received.text || received.subject || 'Email reply').slice(0,10000),d.email);
             }
           }
@@ -279,6 +283,10 @@ export function installPilot(app:Express,db:AppDatabase) {
     if (req.query.format==='csv') {
       res.set('Content-Disposition','attachment; filename="enquiries-'+period+'.csv"');
       return res.type('text/csv').send(leadReportCsv(report));
+    }
+    if (req.query.format==='summary-csv') {
+      res.set('Content-Disposition','attachment; filename="recovery-summary-'+period+'.csv"');
+      return res.type('text/csv').send(leadSummaryCsv(report));
     }
     return res.json(report);
   });

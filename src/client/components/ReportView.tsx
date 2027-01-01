@@ -1,31 +1,35 @@
 import { Download } from 'lucide-react';
 import type { Business, MonthlyReport } from '../../shared/types';
 import { SpotlightCard } from './SpotlightCard';
+import { formatMoney } from '../lib/format';
+import { LeadReportPanel } from './LeadReportPanel';
 
 interface ReportViewProps {
   business: Pick<Business, 'id'|'name'|'timeZone'>;
   report: MonthlyReport;
   selectedMonth: string;
   onMonthChange: (month: string) => void;
+  showRecoveryReport?: boolean;
 }
 
-export function ReportView({ business, report, selectedMonth, onMonthChange }: ReportViewProps) {
+export function ReportView({ business, report, selectedMonth, onMonthChange, showRecoveryReport = false }: ReportViewProps) {
   const stats = [
     { code: 'R-01', label: 'Quotes Chased', value: report.quotesChased, sub: `${report.messagesSent} follow-ups sent` },
     { code: 'R-02', label: 'Replies', value: report.replies, sub: `${report.autoRepliesSent} auto-replies sent` },
-    { code: 'R-03', label: 'Jobs Won', value: report.jobsWon, sub: `${report.jobsLost} jobs lost · ${report.optOuts} STOP` },
-    { code: 'R-04', label: 'Value Won', value: report.valueWon.toLocaleString(), sub: `Month: ${report.month}` },
+    { code: 'R-03', label: 'Won Quotes Updated', value: report.jobsWon, sub: `${report.jobsLost} lost quotes updated · ${report.optOuts} opt-outs` },
+    { code: 'R-04', label: 'Value of Updated Won Quotes', value: formatMoney(report.valueWon, business.timeZone), sub: 'Last-updated month, not a win date or collected payments' },
   ];
 
   return (
     <div className="reveal-panel space-y-6">
+      {showRecoveryReport && <LeadReportPanel key={business.id} businessId={business.id} revision={0} defaultOpen/>}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border)] pb-5">
         <div>
           <h1 className="text-2xl font-semibold">
             Monthly Report — {business.name}
           </h1>
           <p className="mt-1 text-sm text-[var(--muted)]">
-            Scoped strictly to this business in {business.timeZone}.
+            Calendar-month activity for this business in {business.timeZone}. Won and lost counts below group quotes by their last update; use the revenue recovery report for recorded wins.
           </p>
         </div>
 

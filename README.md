@@ -226,3 +226,5 @@ Run `npm run lint`, `npm test` and `npm run build`. Automated tests use isolated
 ## Pilot release audit and encrypted off-host recovery
 
 See [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) for the hardening summary, operator checklist, encrypted remote backup overlay, rollback/recovery steps and remaining pilot gates.
+
+For a repeatable customer onboarding and value-review process, see [Managed revenue-recovery service](MANAGED_SERVICE_GUIDE.md).

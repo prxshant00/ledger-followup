@@ -596,6 +596,7 @@ export function App() {
                     {settingsSubTab === 'report' && report && (
                       <ReportView
                         business={selectedBusiness}
+                        showRecoveryReport
                         report={report}
                         selectedMonth={selectedMonth}
                         onMonthChange={(month) => { if (month) setSelectedMonth(month); }}

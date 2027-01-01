@@ -297,6 +297,7 @@ function Reports({ client }: { client: Client }) {
         <ReportView
           business={{ id: client.businessId, name: client.businessName, timeZone: client.timeZone }}
           report={data}
+          showRecoveryReport
           selectedMonth={month}
           onMonthChange={(m) => {
             if (m) setMonth(m);

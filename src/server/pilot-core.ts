@@ -30,6 +30,52 @@ export function initPilot(db: AppDatabase) {
     'CREATE VIEW IF NOT EXISTS pilot_visible_quotes AS SELECT q.* FROM quotes q WHERE NOT EXISTS (SELECT 1 FROM pilot_leads l WHERE l.quote_id=q.id AND l.converted=0);' +
     'CREATE TABLE IF NOT EXISTS pilot_provider_events (id TEXT PRIMARY KEY, state TEXT NOT NULL, created_at TEXT NOT NULL);'
   );
+  // Revenue evidence is captured at a real status transition, not inferred from
+  // mutable quote dates, updated_at or historical records inserted as already won.
+  // Snapshot at most the latest transition per quote; no customer details are copied.
+  db.exec(`CREATE TABLE IF NOT EXISTS pilot_confirmed_reply_receipts (
+    id INTEGER PRIMARY KEY, business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+    quote_id INTEGER NOT NULL REFERENCES quotes(id) ON DELETE CASCADE,
+    delivery_id INTEGER NOT NULL REFERENCES pilot_deliveries(id) ON DELETE CASCADE,
+    observed_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_pilot_reply_receipts_quote ON pilot_confirmed_reply_receipts(business_id,quote_id,observed_at);
+  CREATE TABLE IF NOT EXISTS pilot_quote_win_evidence (
+    quote_id INTEGER PRIMARY KEY REFERENCES quotes(id) ON DELETE CASCADE,
+    business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+    won_at TEXT NOT NULL, value_at_win REAL,
+    associated_send INTEGER NOT NULL DEFAULT 0, recorded_reply INTEGER NOT NULL DEFAULT 0, confirmed_reply INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX IF NOT EXISTS idx_pilot_win_evidence_period ON pilot_quote_win_evidence(business_id,won_at);
+  CREATE INDEX IF NOT EXISTS idx_pilot_real_outbox_quote_time ON outbox_messages(business_id,quote_id,sent_at);
+  CREATE TRIGGER IF NOT EXISTS pilot_record_quote_win_evidence
+  AFTER UPDATE OF status ON quotes WHEN NEW.status='won' AND OLD.status<>'won'
+  BEGIN
+    INSERT INTO pilot_quote_win_evidence(quote_id,business_id,won_at,value_at_win,associated_send,recorded_reply,confirmed_reply)
+    VALUES (NEW.id,NEW.business_id,strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+      CASE WHEN typeof(NEW.value) IN ('real','integer') AND NEW.value>=0 AND NEW.value<=100000000 THEN NEW.value ELSE NULL END,
+      EXISTS(SELECT 1 FROM outbox_messages o
+        WHERE o.business_id=NEW.business_id AND o.quote_id=NEW.id
+          AND o.status='sent' AND o.delivery_mode IN ('resend','smtp') AND o.channel='email'
+          AND NEW.email IS NOT NULL AND lower(o.recipient)=lower(NEW.email)
+          AND julianday(o.sent_at)<=julianday('now')),
+      EXISTS(SELECT 1 FROM conversation_messages c JOIN outbox_messages o
+        ON o.business_id=c.business_id AND o.quote_id=c.quote_id
+        WHERE c.business_id=NEW.business_id AND c.quote_id=NEW.id
+          AND c.direction='inbound_reply' AND c.status='received' AND c.channel='email' AND c.delivery_mode<>'mock'
+          AND o.status='sent' AND o.delivery_mode IN ('resend','smtp') AND o.channel='email'
+          AND NEW.email IS NOT NULL AND lower(o.recipient)=lower(NEW.email) AND lower(c.sender)=lower(o.recipient)
+          AND julianday(o.sent_at)<julianday(c.created_at) AND julianday(c.created_at)<=julianday('now')),
+      EXISTS(SELECT 1 FROM pilot_confirmed_reply_receipts r
+        JOIN pilot_deliveries d ON d.id=r.delivery_id AND d.business_id=r.business_id AND d.quote_id=r.quote_id
+        JOIN outbox_messages o ON o.business_id=d.business_id AND o.quote_id=d.quote_id AND o.step_number=d.step
+        WHERE r.business_id=NEW.business_id AND r.quote_id=NEW.id
+          AND o.status='sent' AND o.delivery_mode='resend' AND o.channel='email'
+          AND NEW.email IS NOT NULL AND lower(o.recipient)=lower(NEW.email)
+          AND julianday(o.sent_at)<julianday(r.observed_at) AND julianday(r.observed_at)<=julianday('now')))
+    ON CONFLICT(quote_id) DO UPDATE SET business_id=excluded.business_id,won_at=excluded.won_at,
+      value_at_win=excluded.value_at_win,associated_send=excluded.associated_send,recorded_reply=excluded.recorded_reply,confirmed_reply=excluded.confirmed_reply;
+  END;`);
   db.exec("CREATE TABLE IF NOT EXISTS pilot_notices (id TEXT PRIMARY KEY,business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,kind TEXT NOT NULL,recipient TEXT NOT NULL,state TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,next_at INTEGER NOT NULL DEFAULT 0,first_at INTEGER,created_at TEXT NOT NULL);");
   db.exec(`CREATE TRIGGER IF NOT EXISTS pilot_stop_pending_delivery
     AFTER UPDATE OF status,consent ON quotes
