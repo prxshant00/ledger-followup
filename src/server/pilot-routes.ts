@@ -36,7 +36,7 @@ import { leadReport, leadReportCsv } from './pilot-lead-report.js';
 import { allowedWebhookUrl } from './webhook-transport.js';
 import type { AppDatabase } from './db.js';
 import { logQuoteEvent, createAlert } from './db.js';
-import { isValidEmail, isValidDateYYYYMMDD, buildDedupKey, normalizeEmail } from './csv.js';
+import { isValidEmail, isValidDateYYYYMMDD, buildDedupKey, normalizeEmail, normalizePhone, isValidPhone } from './csv.js';
 import { digest, randomToken, iso, initPilot, limit, encryptSecret, liveReady, verifyResend, emitPilotEvent, stopContact, recordReply, runPilotScheduler, flushPilotEvents } from './pilot-core.js';
 import { isPersonSuppressed } from './scheduler.js';
 
@@ -71,8 +71,10 @@ function validateQuote(body:any,partial:boolean):string | null {
   if (Object.keys(body).some(k=>!allowed.includes(k))) return 'Unknown quote field.';
   for (const k of ['name','service']) if ((!partial || k in body) && (typeof body[k] !== 'string' || !body[k].trim() || body[k].length>200)) return 'Invalid ' + k + '.';
   if ((!partial || 'quoteDate' in body) && (typeof body.quoteDate !== 'string' || !isValidDateYYYYMMDD(body.quoteDate))) return 'Invalid quoteDate.';
-  if ('email' in body && (typeof body.email !== 'string' || body.email.length>254 || !isValidEmail(body.email))) return 'Invalid email.';
+  if ('email' in body && (typeof body.email !== 'string' || body.email.length>254 || (body.email.trim() && !isValidEmail(body.email.trim())))) return 'Invalid email.';
   for (const k of ['phone','externalId','source','notes']) if (k in body && (typeof body[k] !== 'string' || body[k].length>(k==='notes'?10000:200))) return 'Invalid ' + k + '.';
+  if (body.phone?.trim() && !isValidPhone(body.phone)) return 'Invalid phone.';
+  if (!partial && !body.email?.trim() && !body.phone?.trim()) return 'An email or phone number is required.';
   if ('value' in body && (typeof body.value !== 'number' || !Number.isFinite(body.value) || body.value<0 || body.value>100000000)) return 'Invalid value.';
   for (const k of ['consent','hot']) if (k in body && typeof body[k] !== 'boolean') return 'Invalid ' + k + '.';
   return null;
@@ -193,11 +195,12 @@ export function installPilot(app:Express,db:AppDatabase) {
     if (error) return {status:400,body:{error}};
     const v=req.body, b=req.businessId!;
     const email=v.email ? normalizeEmail(v.email) : null;
-    const dedup=buildDedupKey(email,v.phone || null,v.quoteDate,v.service);
+    const phone=normalizePhone(v.phone);
+    const dedup=buildDedupKey(email,phone,v.quoteDate,v.service);
     const existing=db.prepare('SELECT id FROM quotes WHERE business_id=? AND dedup_key=?').get(b,dedup) as any;
     if (existing) return {status:409,body:{error:'Quote already exists.',id:existing.id}};
     const at=iso();
-    const inserted=db.prepare("INSERT INTO quotes(business_id,name,email,phone,service,quote_date,value,status,consent,preferred_channel,dedup_key,notes,external_id,source,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'open',?,'email',?,?,?,?,?,?)").run(b,v.name.trim(),email,v.phone || null,v.service.trim(),v.quoteDate,v.value || 0,v.consent?1:0,dedup,v.notes || '',v.externalId || null,v.source || 'api',at,at);
+    const inserted=db.prepare("INSERT INTO quotes(business_id,name,email,phone,service,quote_date,value,status,consent,preferred_channel,dedup_key,notes,external_id,source,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'open',?,'email',?,?,?,?,?,?)").run(b,v.name.trim(),email,phone,v.service.trim(),v.quoteDate,v.value || 0,v.consent?1:0,dedup,v.notes || '',v.externalId || null,v.source || 'api',at,at);
     const id=Number(inserted.lastInsertRowid);
     logQuoteEvent(db,b,id,'created','Quote created through API',at);
     if (v.hot) { db.prepare('INSERT INTO pilot_quote_flags(business_id,quote_id,hot) VALUES (?,?,1)').run(b,id); emitPilotEvent(db,b,'hot_lead',{quoteId:id}); }
@@ -209,11 +212,22 @@ export function installPilot(app:Express,db:AppDatabase) {
     const b=req.businessId!, id=Number(req.params.id), q=quoteFor(db,b,id);
     if (!q) return {status:404,body:{error:'Quote not found.'}};
     const error=validateQuote(req.body,true); if (error) return {status:400,body:{error}};
+    const v={...req.body};
+    const email='email' in v ? normalizeEmail(v.email) : q.email;
+    const phone='phone' in v ? normalizePhone(v.phone) : q.phone;
+    if (!email && !phone) return {status:400,body:{error:'An email or phone number is required.'}};
+    const dedup=String(q.dedup_key).startsWith('lead:') ? q.dedup_key :
+      buildDedupKey(email,phone,v.quoteDate ?? q.quote_date,v.service ?? q.service);
+    const duplicate=db.prepare('SELECT id FROM quotes WHERE business_id=? AND dedup_key=? AND id<>?').get(b,dedup,id) as any;
+    if (duplicate) return {status:409,body:{error:'Quote already exists.',id:duplicate.id}};
+    if ((email!==q.email || phone!==q.phone) && !('consent' in v)) v.consent=false;
     const fields:Record<string,string>={name:'name',email:'email',phone:'phone',service:'service',quoteDate:'quote_date',value:'value',consent:'consent',externalId:'external_id',source:'source',notes:'notes'};
-    for (const [key,column] of Object.entries(fields)) if (key in req.body) {
-      const val=key==='consent'?Number(req.body[key]):key==='email'?normalizeEmail(req.body[key]):req.body[key];
+    for (const [key,column] of Object.entries(fields)) if (key in v) {
+      const val=key==='consent'?Number(v[key]):key==='email'?email:key==='phone'?phone:
+        ['name','service'].includes(key)?v[key].trim():v[key];
       db.prepare('UPDATE quotes SET ' + column + '=?,updated_at=? WHERE business_id=? AND id=?').run(val,iso(),b,id);
     }
+    db.prepare('UPDATE quotes SET dedup_key=? WHERE business_id=? AND id=?').run(dedup,b,id);
     if ('hot' in req.body) {
       const previous=db.prepare('SELECT hot FROM pilot_quote_flags WHERE business_id=? AND quote_id=?').get(b,id) as any;
       db.prepare('INSERT INTO pilot_quote_flags(business_id,quote_id,hot) VALUES (?,?,?) ON CONFLICT(business_id,quote_id) DO UPDATE SET hot=excluded.hot').run(b,id,req.body.hot?1:0);

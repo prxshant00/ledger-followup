@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readdirSync, rmSync, symlinkSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, symlinkSync, statSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -85,9 +85,33 @@ try {
   assert.equal(snapshots.length, 1);
   const snapshot = join(backupDir, snapshots[0]);
   assert.equal(statSync(snapshot).mode & 0o077, 0);
+  const backupKey=randomBytes(32).toString('base64');
+  env.LEDGER_BACKUP_KEY=backupKey;
+  assert.throws(() => run('backup.mjs','--health')); // plaintext is insufficient when encryption is configured
+  run('backup.mjs');
+  run('backup.mjs','--health');
+  const encryptedSnapshots=readdirSync(backupDir).filter(name=>name.endsWith('.db.enc'));
+  assert.equal(encryptedSnapshots.length,1);
+  const sealed=join(backupDir,encryptedSnapshots[0]);
+  assert.equal(statSync(sealed).mode & 0o077,0);
+  assert.equal(readFileSync(sealed).subarray(0,8).toString(),'LDGRBK01');
+  const damaged=join(dir,'damaged.db.enc');
+  const bytes=readFileSync(sealed);
+  bytes[bytes.length-1]^=1;
+  writeFileSync(damaged,bytes,{mode:0o600});
+  assert.throws(()=>run('restore.mjs',damaged,restored),/authentication failed/);
+  assert.equal(existsSync(restored),false);
+  env.LEDGER_BACKUP_KEY=randomBytes(32).toString('base64');
+  assert.throws(()=>run('restore.mjs',sealed,restored),/authentication failed/);
+  assert.equal(existsSync(restored),false);
+  env.LEDGER_BACKUP_KEY=backupKey;
+
   await stop();
-  run('restore.mjs', snapshot, restored);
+  run('restore.mjs', sealed, restored);
   assert.throws(() => run('restore.mjs', snapshot, restored), /new database path/);
+  const legacy=join(dir,'legacy-restored.db');
+  run('restore.mjs',snapshot,legacy);
+  assert.ok(existsSync(legacy));
   await start(restored);
   await api('/businesses', undefined, 401);
   await api('/v1/leads', undefined, 401, auth);
@@ -97,7 +121,7 @@ try {
   assert.equal(leads.length, 1);
   assert.equal(leads[0].name, lead.name);
   await stop();
-  console.log('Production smoke passed including backup, restore, access revocation and shutdown.');
+  console.log('Production smoke passed including encrypted and legacy backup, tampering and wrong-key rejection, restore, access revocation and shutdown.');
 } finally {
   if (child && child.exitCode === null) { child.kill('SIGKILL'); await exit; }
   rmSync(dir, { recursive: true, force: true });

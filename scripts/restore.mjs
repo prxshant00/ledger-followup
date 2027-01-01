@@ -2,6 +2,7 @@ import { DatabaseSync, backup } from 'node:sqlite';
 import { existsSync, linkSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { readBackupKey, openBackup } from './backup-crypto.mjs';
 
 process.umask(0o077);
 const [, , source, target] = process.argv;
@@ -9,8 +10,10 @@ if (!source || !target) throw new Error('Usage: node scripts/restore.mjs SNAPSHO
 const suffixes = ['', '-wal', '-shm', '-journal'];
 if (suffixes.some(s => existsSync(target + s))) throw new Error('Choose a new database path.');
 const temp = path.join(path.dirname(target), '.' + randomUUID() + '.partial');
+const decrypted = temp + '.decrypted';
 try {
-  const original = new DatabaseSync(source, { readOnly: true });
+  if (source.endsWith('.enc')) await openBackup(source, decrypted, readBackupKey());
+  const original = new DatabaseSync(source.endsWith('.enc') ? decrypted : source, { readOnly: true });
   try { await backup(original, temp); } finally { original.close(); }
   const db = new DatabaseSync(temp);
   try {
@@ -37,5 +40,8 @@ try {
   linkSync(temp, target); // Publish atomically without replacing any existing database.
   console.log('Restored in test mode. Review contacts, integrations, access and deliveries before going live.');
 } finally {
-  for (const suffix of suffixes) rmSync(temp + suffix, { force: true });
+  for (const suffix of suffixes) {
+    rmSync(temp + suffix, { force: true });
+    rmSync(decrypted + suffix, { force: true });
+  }
 }

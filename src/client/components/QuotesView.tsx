@@ -54,7 +54,7 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
     service: '',
     quoteDate: new Date().toISOString().slice(0, 10),
     value: '0',
-    consent: true,
+    consent: false,
     preferredChannel: 'auto' as ChannelPreference,
     notes: '',
   });
@@ -123,7 +123,7 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
     try {
       await api.createQuote(business.id, { ...newQuote, value: Number(newQuote.value || 0), status: 'open' });
       setShowAdd(false);
-      setNewQuote({ ...newQuote, name: '', email: '', phone: '', service: '', value: '0', notes: '' });
+      setNewQuote({ ...newQuote, name: '', email: '', phone: '', service: '', value: '0', notes: '', consent: false });
       notify('Quote added.');
       await onRefresh();
     } catch (err) {
@@ -226,8 +226,8 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <input required placeholder="Customer name *" value={newQuote.name} onChange={(e) => setNewQuote({ ...newQuote, name: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
               <input required placeholder="Service *" value={newQuote.service} onChange={(e) => setNewQuote({ ...newQuote, service: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
-              <input type="email" placeholder="Email" value={newQuote.email} onChange={(e) => setNewQuote({ ...newQuote, email: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
-              <input placeholder="Phone (+91... / +1...)" value={newQuote.phone} onChange={(e) => setNewQuote({ ...newQuote, phone: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+              <input type="email" placeholder="Email" value={newQuote.email} onChange={(e) => setNewQuote({ ...newQuote, email: e.target.value, consent: false })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+              <input placeholder="Phone (e.g. +44...)" value={newQuote.phone} onChange={(e) => setNewQuote({ ...newQuote, phone: e.target.value, consent: false })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <input type="date" required value={newQuote.quoteDate} onChange={(e) => setNewQuote({ ...newQuote, quoteDate: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
@@ -486,11 +486,11 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--muted)]">Email</label>
-                <input type="email" value={editingQuote.email ?? ''} onChange={(e) => setEditingQuote({ ...editingQuote, email: e.target.value || null })} className="min-h-[40px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+                <input type="email" value={editingQuote.email ?? ''} onChange={(e) => setEditingQuote({ ...editingQuote, email: e.target.value || null, consent: false })} className="min-h-[40px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--muted)]">Phone</label>
-                <input value={editingQuote.phone ?? ''} onChange={(e) => setEditingQuote({ ...editingQuote, phone: e.target.value || null })} className="min-h-[40px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+                <input value={editingQuote.phone ?? ''} onChange={(e) => setEditingQuote({ ...editingQuote, phone: e.target.value || null, consent: false })} className="min-h-[40px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--muted)]">Quote Date</label>

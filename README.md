@@ -69,6 +69,7 @@ Set these variables in the private environment file or hosting secret manager.
 | LEDGER_WEBHOOK_HOSTS | Comma-separated exact HTTPS hostnames allowed for outgoing webhooks |
 | LEDGER_ALERT_EMAIL | Administrator address for operational failure alerts |
 | LEDGER_ALLOW_LIVE | Set to 1 only after configuration and verification |
+| LEDGER_BACKUP_KEY | Separate random 32-byte base64 key; required for the pilot backup container |
 | LEDGER_DB_PATH | Absolute path to persistent SQLite storage in production, set by Compose |
 
 For provider contact unsubscribe events, enter the client's Resend audience ID in Settings. Each audience belongs to one Ledger business. Keep that audience in sync with your authorised contact management process. Unsubscribe links in Ledger emails work independently of audience sync.
@@ -88,7 +89,7 @@ The included deployment targets a single persistent Docker host. SQLite requires
 3. Run `docker compose --env-file .env.pilot.local -f compose.pilot.yml up -d --build`.
 4. Caddy obtains and renews HTTPS certificates. Check `https://YOUR-HOST/api/health` and sign in through HTTPS.
 5. Configure an external uptime monitor for the HTTPS health URL. Configure `LEDGER_ALERT_EMAIL` for scheduler, email and webhook failure alerts. Check container logs with `docker compose -f compose.pilot.yml logs app backup`.
-6. The backup service creates a consistent SQLite backup daily in the separate backup volume and retains 14 days. Copy backups to encrypted off-host storage and test a restore before live use. A volume on the same host does not protect against host loss.
+6. The backup service verifies a consistent SQLite snapshot, encrypts it with AES-256-GCM using a separate `LEDGER_BACKUP_KEY`, writes a `.db.enc` archive and retains 14 days. Transfer completed `.db.enc` files only to your authorised off-host storage and test a restore before live use. A volume on the same host does not protect against host loss. Configure off-host transfer/retention independently; it is not included in Compose.
 
 ### Release checks
 
@@ -98,13 +99,15 @@ Compose enables `LEDGER_TRUST_PROXY=1` for a single Caddy proxy. Keep port 3000 
 
 ### Restoring a backup
 
-For a one-off local backup, run `npm run backup`. Set `LEDGER_DB_PATH` and `LEDGER_BACKUP_DIR` when using non-default paths. The backup job verifies integrity and foreign keys before publishing each snapshot. Store credentials, including the original master key, separately.
+For a one-off local backup, run `npm run backup`. Set `LEDGER_DB_PATH` and `LEDGER_BACKUP_DIR` when using non-default paths. Pass `LEDGER_BACKUP_KEY` in the environment to encrypt the archive; without it this standalone command writes a plaintext `.db` (local-only compatibility). Pilot Compose **requires** an independent backup key. Fresh setups generate it; for existing deployments generate and securely add a new value with `openssl rand -base64 32` (never reuse the master key). Use secret storage, not source control. The backup job verifies integrity and foreign keys before publishing each snapshot. Keep both the backup key and original master key separately from the archives; lost backup keys make encrypted snapshots unrecoverable. Retain old keys securely until their snapshots expire. After upgrading, review old plaintext backups and remove them according to your retention policy; never send them off-host unencrypted.
 
 1. For a recovery, stop the application and backup writer, keep the original files and set `LEDGER_ALLOW_LIVE=0`. Keep the site private during reconciliation.
-2. Run `node scripts/restore.mjs SNAPSHOT NEW_DATABASE` using a fresh target path. With Compose, run `docker compose --env-file .env.pilot.local -f compose.pilot.yml run --rm --no-deps backup node scripts/restore.mjs /backups/SNAPSHOT.db /app/data/recovered.db`. Use the real snapshot filename. The restore leaves the source untouched and refuses to replace a database.
+2. Run `node scripts/restore.mjs SNAPSHOT NEW_DATABASE` using a fresh target path. With Compose, run `docker compose --env-file .env.pilot.local -f compose.pilot.yml run --rm --no-deps backup node scripts/restore.mjs /backups/SNAPSHOT.db.enc /app/data/recovered.db`. Use the real snapshot filename and its matching backup key. A tampered snapshot or wrong key fails authentication before any database is published. Legacy plaintext snapshots remain restorable. The restore leaves the source untouched and refuses to replace a database.
 3. Point **both** the app and backup service at the new database path. For Compose, change both LEDGER_DB_PATH settings in compose.pilot.yml. Restart with the original master key and a fresh administrator password. Verify access, record counts and reports.
 4. Restoring disables business delivery, API keys, client logins, invitations, sessions and pending sends on the copy. Reconcile replies, bounces, opt-outs, changed permissions and deliveries since the backup with the provider before reconnecting integrations. Reset access for authorised clients and issue fresh keys. Check webhook destinations. Perform a controlled delivery and reply test before permitting customer email.
 5. For rollback, stop both writers and use the previous image with its matching pre-upgrade database in isolation. Keep live delivery off and reconcile intervening writes and provider activity before reopening.
+
+CSV exports prefix formula-like text (including international phone numbers starting with `+`) with an apostrophe for spreadsheet safety. Treat exports as reports, not a lossless database backup.
 
 ## Business API
 

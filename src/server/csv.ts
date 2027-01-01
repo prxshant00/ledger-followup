@@ -47,6 +47,15 @@ export function buildDedupKey(
   return `${contactKey}|${quoteDate}|${serviceKey}`;
 }
 
+// Spreadsheet clients interpret formula-like text even when the CSV field is quoted.
+export function safeCsvCell(value: unknown): string {
+  let text = String(value ?? '');
+  if (typeof value === 'string' && (/^[\s]*[=+\-@]/.test(text) || /^[\t\r\n]/.test(text))) {
+    text = "'" + text;
+  }
+  return '"' + text.replaceAll('"', '""') + '"';
+}
+
 export function parseCsvMatrix(csvText: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];

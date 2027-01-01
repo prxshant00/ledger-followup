@@ -6,6 +6,7 @@ import { openDatabase } from '../src/server/db.js';
 import { createApp } from '../src/server/app.js';
 import { runPilotScheduler, flushPilotEvents, verifyResend } from '../src/server/pilot-core.js';
 import { allowedWebhookUrl, publicIPv4 } from '../src/server/webhook-transport.js';
+import { parseCsvMatrix, safeCsvCell } from '../src/server/csv.js';
 
 process.env.LEDGER_ADMIN_PASSWORD='test-admin-password-123';
 process.env.LEDGER_MASTER_KEY=Buffer.alloc(32,7).toString('base64');
@@ -170,3 +171,65 @@ test('Resend replies and bounces stop follow-ups with signed callbacks',async()=
   } finally { globalThis.fetch=originalFetch; await f.close(); }
 });
 
+
+test('quote intake and edits preserve deduplication, validate contacts and require fresh consent',async()=>{
+  const f=await fixture();
+  try {
+    const key=await f.key(f.a);
+    let next=0;
+    const auth=()=>({Authorization:'Bearer '+key,'Idempotency-Key':'quote-edit-'+String(++next).padStart(4,'0')});
+    const endpoint='/api/v1/quotes';
+    assert.equal((await f.request(endpoint,'POST',{...quote,email:''},auth())).status,400);
+    assert.equal((await f.request(endpoint,'POST',{...quote,email:'',phone:'invalid'},auth())).status,400);
+    const create=await f.request(endpoint,'POST',quote,auth());
+    assert.equal(create.status,201);
+    const id=(await create.json() as any).id;
+    const other=await f.request(endpoint,'POST',{...quote,email:'second@example.com'},auth());
+    assert.equal(other.status,201);
+    assert.equal((await f.request(endpoint+'/'+id,'PATCH',{email:'second@example.com'},auth())).status,409);
+    assert.equal((await f.request(endpoint+'/'+id,'PATCH',{email:''},auth())).status,400);
+    assert.equal((await f.request(endpoint+'/'+id,'PATCH',{email:'changed@example.com'},auth())).status,200);
+    const changed=f.db.prepare('SELECT email,consent,dedup_key FROM quotes WHERE id=?').get(id);
+    assert.equal(changed?.email,'changed@example.com');
+    assert.equal(changed?.consent,0);
+    assert.match(String(changed?.dedup_key),/^e:changed@example.com\|/);
+    assert.equal((await f.request(endpoint,'POST',{...quote,email:'changed@example.com'},auth())).status,409);
+    assert.equal((await f.request(endpoint,'POST',quote,auth())).status,201);
+
+    const manual='/api/businesses/'+f.a+'/quotes';
+    assert.equal((await f.request(manual+'/'+id,'PUT',{email:'second@example.com'})).status,409);
+    assert.equal((await f.request(manual+'/'+id,'PUT',{email:'invalid'})).status,400);
+    assert.equal((await f.request(manual+'/'+id,'PUT',{consent:'false'})).status,400);
+    assert.equal((await f.request(manual+'/'+id,'PUT',{email:'manual@example.com',consent:true})).status,200);
+    assert.equal((await f.request(manual+'/'+id,'PUT',{email:'final@example.com'})).status,200);
+    assert.equal(f.db.prepare('SELECT consent FROM quotes WHERE id=?').get(id)?.consent,0);
+    assert.equal((await f.request(endpoint,'POST',{...quote,email:'final@example.com'},auth())).status,409);
+
+    const phoneOnly={...quote,email:'',phone:'+44 7700 900123'};
+    assert.equal((await f.request(endpoint,'POST',phoneOnly,auth())).status,201);
+    assert.equal((await f.request(endpoint,'POST',{...phoneOnly,phone:'+447700900123'},auth())).status,409);
+    const otherKey=await f.key(f.b);
+    assert.equal((await f.request(endpoint,'POST',{...quote,email:'final@example.com'},{Authorization:'Bearer '+otherKey,'Idempotency-Key':'other-business-001'})).status,201);
+  } finally { await f.close(); }
+});
+
+test('quote CSV export neutralises spreadsheet formula injection without breaking field boundaries',async()=>{
+  const f=await fixture();
+  try {
+    const base='/api/businesses/'+f.a+'/quotes';
+    const name='=1+1';
+    const notes='  @SUM(1,2) "quoted"\nsecond line';
+    assert.equal((await f.request(base,'POST',{...quote,name,notes,phone:'+447700900123'})).status,201);
+    const exported=await f.request(base+'/export-csv');
+    assert.equal(exported.status,200);
+    const rows=parseCsvMatrix(await exported.text());
+    assert.equal(rows[1][0],"'"+name);
+    assert.equal(rows[1][1],"'+447700900123");
+    assert.equal(rows[1][10],"'"+notes.trim());
+    assert.equal(rows[1].length,rows[0].length);
+    for (const value of ['=1+1','+1+1','-1+1','@SUM(1)','  =1','\tplain','\rplain','\nplain']) {
+      assert.equal(parseCsvMatrix(safeCsvCell(value))[0][0],"'"+value);
+    }
+    assert.equal(parseCsvMatrix(safeCsvCell(-1))[0][0],'-1');
+  } finally { await f.close(); }
+});
