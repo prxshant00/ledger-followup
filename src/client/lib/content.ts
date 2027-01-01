@@ -1,6 +1,6 @@
 export const APP_CONTENT = {
   brandName: 'Ledger',
-  brandTag: 'Enquiry & Quote Workspace',
+  brandTag: 'Revenue Recovery Workspace',
   skipLink: 'Skip to main content',
   footerNote: 'App-managed delivery · Secure API integrations',
   navItems: [
@@ -14,7 +14,7 @@ export const APP_CONTENT = {
   emptyState: {
     title: 'Welcome to Ledger',
     description:
-      'Add your first business to capture enquiries, manage quotes, review follow-ups and connect your existing tools.',
+      'Start with one business. Capture enquiries and open quotes, find missed opportunities in the Recovery Desk, and measure the outcomes over a 14-day pilot.',
     createButton: 'Add Your First Business',
     seedButton: 'Try with Sample Data',
   },

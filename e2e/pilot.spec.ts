@@ -17,9 +17,9 @@ test('sign in, enquiry intake, quote conversion, and mobile-friendly quote contr
   const nav=page.getByRole('navigation',{name:mobile?'Mobile navigation':'Main navigation'});
   if(mobile) await page.getByRole('combobox',{name:'Select business'}).selectOption(String(business.id));
   else await page.getByRole('button',{name:business.name,exact:true}).click();
-  await nav.getByRole('button',{name:'Enquiries',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'Enquiry inbox'})).toBeVisible();
+  await expect(nav.getByRole('button',{name:'Home',exact:true})).toHaveAttribute('aria-current','page');
   await page.getByRole('button',{name:'Add enquiry',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Enquiry inbox'})).toBeVisible();
   const dialog=page.getByRole('dialog');
   await dialog.getByLabel('Customer name').fill('Pilot Customer');
   await dialog.getByLabel('Service required').fill('Boiler service');
@@ -128,6 +128,20 @@ test('invited client activates in a separate workspace and loses access when rev
     await clientPage.getByRole('button',{name:'Activate account'}).click();
     const workspace=clientPage.getByRole('navigation',{name:'Workspace'});
     await expect(workspace).toBeVisible();
+    await expect(workspace.getByRole('button',{name:'Recovery desk'})).toHaveAttribute('aria-current','page');
+    await expect(clientPage.getByRole('heading',{name:"Today's work"})).toBeVisible();
+    await expect(clientPage.getByRole('region',{name:'Find opportunities falling through the cracks'})).toBeVisible();
+    expect(await clientPage.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
+    if(info.project.name==='desktop'){
+      await clientPage.getByRole('link',{name:'Skip to main content'}).focus();
+      await clientPage.keyboard.press('Enter');
+      await expect(clientPage.locator('#client-main')).toBeFocused();
+    }else{
+      await clientPage.setViewportSize({width:320,height:720});
+      expect(await clientPage.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
+      expect(await workspace.getByRole('button').evaluateAll(buttons=>buttons.every(b=>b.getBoundingClientRect().height>=44))).toBe(true);
+      await clientPage.setViewportSize(info.project.use.viewport||{width:390,height:844});
+    }
     await expect(clientPage.getByRole('navigation',{name:'Main navigation'})).toHaveCount(0);
     await expect(clientPage.getByText(a.name,{exact:true})).toBeVisible();
     await expect(clientPage.getByText('Private business B enquiry',{exact:true})).toHaveCount(0);

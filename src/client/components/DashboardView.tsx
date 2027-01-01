@@ -2,17 +2,23 @@ import { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Clock3, MessageSquare, PauseCircle, Play, Plus, Send, TrendingUp, Upload, Zap } from 'lucide-react';
 import type { Business, DashboardMetrics } from '../../shared/types';
 import { SpotlightCard } from './SpotlightCard';
+import { RecoveryDeskPanel } from './RecoveryDeskPanel';
+import type { RecoveryItem } from '../../shared/recovery-desk';
+import {formatMoney} from '../lib/format';
 
 interface DashboardViewProps {
   business: Business;
   metrics: DashboardMetrics;
   onResolveAlert: (alertId: number) => Promise<void>;
   onNavigateLeads: () => void;
+  onAddEnquiry: () => void;
   onNavigateQuotes: () => void;
   onNavigateInbox: () => void;
   onNavigateIntegrations: () => void;
   onTogglePause: () => Promise<void>;
   onRunNow: () => Promise<void>;
+  onReviewRecovery: (item: Pick<RecoveryItem,'id'|'kind'>) => void;
+  onReviewApprovals: () => void;
 }
 
 export function DashboardView({
@@ -20,11 +26,14 @@ export function DashboardView({
   metrics,
   onResolveAlert,
   onNavigateLeads,
+  onAddEnquiry,
   onNavigateQuotes,
   onNavigateInbox,
   onNavigateIntegrations,
   onTogglePause,
   onRunNow,
+  onReviewRecovery,
+  onReviewApprovals,
 }: DashboardViewProps) {
   const [pilotMode,setPilotMode]=useState<string>('Loading…');
   useEffect(()=>{
@@ -39,18 +48,18 @@ export function DashboardView({
 
   const stats = [
     { label: 'Due / pending', value: metrics.dueToday, detail: `${metrics.openQuotesCount} open quotes`, icon: Clock3, tone: 'due' },
-    { label: 'Messages sent', value: metrics.sentTotal + metrics.autoRepliesTotal, detail: `${metrics.sentToday}/${metrics.dailyCap} today`, icon: Send, tone: 'sent' },
+    { label: 'Message records', value: metrics.sentTotal + metrics.autoRepliesTotal, detail: 'Includes test-mode history', icon: Send, tone: 'sent' },
     { label: 'Needs attention', value: unresolvedAlerts.length, detail: `${metrics.failedTotal} failed · ${metrics.repliesNeedingAction} replies`, icon: AlertTriangle, tone: 'attention' },
-    { label: 'Won value', value: metrics.wonValue.toLocaleString(undefined, { maximumFractionDigits: 0 }), detail: `${metrics.wonCount} jobs won`, icon: TrendingUp, tone: 'won' },
+    { label: 'Recorded won quote value', value: formatMoney(metrics.wonValue,business.timeZone), detail: `${metrics.wonCount} marked won · not cash collected`, icon: TrendingUp, tone: 'won' },
   ];
 
   return (
     <div className="reveal-panel space-y-6">
       <div className="dashboard-hero">
         <div className="relative">
-          <div className="hero-eyebrow"><span /> Business overview</div>
+          <div className="hero-eyebrow"><span /> {business.isSample?'Fictional demo workspace':'Business overview'}</div>
           <h1>{business.name}</h1>
-          <button type="button" className="lead-dashboard-link" onClick={onNavigateLeads}>Open enquiry inbox <span aria-hidden="true">→</span></button>
+          <button type="button" className="lead-dashboard-link" onClick={onAddEnquiry}>Add enquiry <span aria-hidden="true">→</span></button>
           <p className="hero-status">
             {business.isPaused ? (
               <span className="font-medium text-[var(--warning)]">Paused — no reminders will send</span>
@@ -85,6 +94,11 @@ export function DashboardView({
         </div>
       </div>
 
+      <RecoveryDeskPanel key={business.id} businessId={business.id} onReview={onReviewRecovery} onReviewApprovals={onReviewApprovals} onAddEnquiry={onNavigateLeads} onImportQuotes={onNavigateQuotes}/>
+
+      <details className="saas-card p-4 sm:p-5">
+        <summary className="text-sm font-semibold cursor-pointer">Operational details · {unresolvedAlerts.length} outstanding alerts</summary>
+        <p className="mt-2 mb-4 text-xs text-[var(--muted)]">Automation status, workspace totals and system alerts. The Recovery Desk above is your daily action queue.</p>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {stats.map((s) => (
           <SpotlightCard key={s.label} className="metric-card">
@@ -96,7 +110,7 @@ export function DashboardView({
         ))}
       </div>
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+      <div className="mt-4 grid grid-cols-1 gap-5 lg:grid-cols-3">
         <SpotlightCard className="p-6 lg:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-4">
             <h2 className="text-lg font-semibold">Needs Your Attention ({unresolvedAlerts.length})</h2>
@@ -151,6 +165,7 @@ export function DashboardView({
           </div>
         </SpotlightCard>
       </div>
+      </details>
     </div>
   );
 }

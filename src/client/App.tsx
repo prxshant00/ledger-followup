@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Component, Fragment, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Bot,
   Building2,
@@ -26,27 +26,32 @@ import { APP_CONTENT, type NavTab } from './lib/content';
 import { formatMoney } from './lib/format';
 import { ClientAccessPanel } from './components/WorkspaceAccess';
 import { PilotPanel, PilotLogout } from './components/PilotAccess';
-import { WorkflowBuilderView } from './components/WorkflowBuilderView';
-import { ExternalConnectorsPanel } from './components/ExternalConnectorsPanel';
-import { ZapierStudioPanel } from './components/ZapierStudioPanel';
 import { ClientOnboardingModal } from './components/ClientOnboardingModal';
 import { DashboardView } from './components/DashboardView';
 import { LeadInboxView } from './components/LeadInboxView';
 import { QuotesView } from './components/QuotesView';
 import { InboxView } from './components/InboxView';
-import { AutoReplyView } from './components/AutoReplyView';
-import { IntegrationsView } from './components/IntegrationsView';
 import { OutboxView } from './components/OutboxView';
 import { ReportView } from './components/ReportView';
-import { SettingsView } from './components/SettingsView';
 import { QuickPalette } from './components/QuickPalette';
 import { SpotlightCard } from './components/SpotlightCard';
 
+// Load advanced configuration tools only when an operator needs them. The
+// daily recovery desk and client workflow remain in the initial application.
+const WorkflowBuilderView=lazy(()=>import('./components/WorkflowBuilderView').then(m=>({default:m.WorkflowBuilderView})));
+const ExternalConnectorsPanel=lazy(()=>import('./components/ExternalConnectorsPanel').then(m=>({default:m.ExternalConnectorsPanel})));
+const ZapierStudioPanel=lazy(()=>import('./components/ZapierStudioPanel').then(m=>({default:m.ZapierStudioPanel})));
+const SettingsView=lazy(()=>import('./components/SettingsView').then(m=>({default:m.SettingsView})));
+class ToolsBoundary extends Component<{children:ReactNode},{failed:boolean}>{
+  state={failed:false};
+  static getDerivedStateFromError(){return {failed:true};}
+  render(){return this.state.failed?<div role="alert" className="saas-card p-4"><p>Could not load this tool. Return Home or reload Ledger to try again.</p><button type="button" className="lead-secondary mt-2" onClick={()=>window.location.reload()}>Reload Ledger</button></div>:this.props.children;}
+}
 const NAV_META: Record<NavTab, { icon: typeof Home; short: string }> = {
   home: { icon: Home, short: 'Home' },
-  leads: { icon: Inbox, short: 'Leads' },
+  leads: { icon: Inbox, short: 'Enquiries' },
   quotes: { icon: MessageSquare, short: 'Quotes' },
-  autoreply: { icon: Bot, short: 'Replies' },
+  autoreply: { icon: Bot, short: 'Approvals' },
   integrations: { icon: Zap, short: 'Tools' },
   settings: { icon: Settings, short: 'Settings' },
 };
@@ -74,6 +79,8 @@ export function App() {
   const [integrationsSubTab, setIntegrationsSubTab] = useState<'zapier' | 'builder' | 'api'>('zapier');
   const [settingsSubTab, setSettingsSubTab] = useState<'report' | 'settings' | 'access'>('report');
   const [inboxQuoteId, setInboxQuoteId] = useState<number | null>(null);
+  const [createLead,setCreateLead]=useState(false);
+  const [recoveryLeadId,setRecoveryLeadId]=useState<number|null>(null);
 
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
   const [quotes, setQuotes] = useState<Quote[]>([]);
@@ -119,6 +126,8 @@ export function App() {
     setReport(null);
     setApprovalCount(0);
     setInboxQuoteId(null);
+    setRecoveryLeadId(null);
+    setCreateLead(false);
     setLoadError('');
   }, [selectedBusinessId]);
 
@@ -146,7 +155,7 @@ export function App() {
       fetch(`/api/pilot/businesses/${bizId}/approvals`)
         .then((r) => (r.ok ? r.json() : []))
         .then((list) => {
-          if (requestNumber.current === requestId) setApprovalCount(Array.isArray(list) ? list.length : 0);
+          if (requestNumber.current === requestId) setApprovalCount(Array.isArray(list) ? list.filter(a=>a?.state==='awaiting_approval').length : 0);
         })
         .catch(() => {});
     },
@@ -218,7 +227,7 @@ export function App() {
               {businesses.length > 1 && <option value="all">All Businesses</option>}
               {businesses.map((b) => (
                 <option key={b.id} value={b.id}>
-                  {b.name}
+                  {b.name}{b.isSample?' (Demo)':''}
                 </option>
               ))}
             </select>
@@ -257,7 +266,7 @@ export function App() {
               <span className="font-display text-base font-bold leading-none text-[var(--foreground)]">
                 {APP_CONTENT.brandName}
               </span>
-              <p className="mt-0.5 text-xs text-[var(--muted)]">Quote Follow-Ups</p>
+              <p className="mt-0.5 text-xs text-[var(--muted)]">Revenue recovery</p>
             </div>
           </div>
 
@@ -292,11 +301,12 @@ export function App() {
                 Add
               </button>
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1 max-h-[35vh] overflow-y-auto">
               {businesses.length > 1 && (
                 <button
                   type="button"
                   onClick={() => setShowAllBusinesses(true)}
+                  aria-pressed={showAllBusinesses}
                   className={`flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-medium ${
                     showAllBusinesses
                       ? 'bg-[var(--brand-soft)] text-[var(--brand)]'
@@ -313,6 +323,7 @@ export function App() {
                   <button
                     key={biz.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => {
                       setShowAllBusinesses(false);
                       setSelectedBusinessId(biz.id);
@@ -327,7 +338,7 @@ export function App() {
                       <Building2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                       <span className="truncate">{biz.name}</span>
                     </span>
-                    {biz.isPaused && (
+                    {biz.isSample?<span className="ml-1.5 rounded-full bg-[var(--warning-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--warning)]">Demo</span>:biz.isPaused && (
                       <span className="ml-1.5 rounded-full bg-[var(--warning-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--warning)]">
                         Paused
                       </span>
@@ -398,7 +409,7 @@ export function App() {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h1 className="text-2xl font-semibold">All Businesses</h1>
-                    <p className="mt-1 text-sm text-[var(--muted)]">Combined totals across {overview.totals.businesses} workspaces.</p>
+                    <p className="mt-1 text-sm text-[var(--muted)]">Totals across {overview.totals.businesses} real workspaces. {overview.totals.sampleBusinesses>0&&`${overview.totals.sampleBusinesses} fictional demo workspace(s) excluded.`}</p>
                   </div>
                   <button type="button" onClick={() => setShowCreateModal(true)} className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[var(--brand)] px-4 text-sm font-medium text-white shadow-sm hover:bg-[var(--brand-hover)]">
                     <Plus className="h-4 w-4" aria-hidden="true" /> Add Business
@@ -409,7 +420,7 @@ export function App() {
                   <SpotlightCard className="p-5"><p className="text-xs font-medium text-[var(--muted)]">Due Today</p><p className="mt-1.5 font-display text-2xl font-semibold text-[var(--brand)]">{overview.totals.dueToday}</p></SpotlightCard>
                   <SpotlightCard className="p-5"><p className="text-xs font-medium text-[var(--muted)]">Open Quotes</p><p className="mt-1.5 font-display text-2xl font-semibold">{overview.totals.openQuotes}</p></SpotlightCard>
                   <SpotlightCard className="p-5"><p className="text-xs font-medium text-[var(--muted)]">Open Alerts</p><p className="mt-1.5 font-display text-2xl font-semibold">{overview.totals.openAlerts}</p></SpotlightCard>
-                  <SpotlightCard className="p-5"><p className="text-xs font-medium text-[var(--muted)]">Total Won</p><p className="mt-1.5 font-display text-2xl font-semibold text-[var(--brand)]">{formatMoney(overview.totals.wonValue)}</p></SpotlightCard>
+                  <SpotlightCard className="p-5 min-w-0"><p className="text-xs font-medium text-[var(--muted)]">Recorded won quote value</p>{overview.totals.wonByCurrency.length?overview.totals.wonByCurrency.map(x=><p key={x.currency} className="mt-1.5 font-display text-lg font-semibold text-[var(--brand)] break-words">{new Intl.NumberFormat(undefined,{style:'currency',currency:x.currency,maximumFractionDigits:2}).format(x.value)}</p>):<p className="mt-1.5 font-display text-lg font-semibold">No real workspaces</p>}<small className="text-[var(--muted)]">By workspace currency · no conversion</small></SpotlightCard>
                 </div>
 
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -421,7 +432,7 @@ export function App() {
                           <p className="text-xs text-[var(--muted)]">{b.timeZone}</p>
                         </div>
                         <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${b.isPaused ? 'bg-[var(--warning-soft)] text-[var(--warning)]' : 'bg-[var(--success-soft)] text-[var(--success)]'}`}>
-                          {b.isPaused ? 'Paused' : 'Active'}
+                          {b.isSample?'Demo · test only':b.isPaused ? 'Paused' : 'Active'}
                         </span>
                       </div>
                       <div className="mt-4 grid grid-cols-3 gap-2 text-center text-xs">
@@ -461,7 +472,13 @@ export function App() {
                       await api.resolveAlert(selectedBusiness.id, alertId);
                       await refreshBusinessData(selectedBusiness.id);
                     }}
+                    onReviewRecovery={(item) => {
+                      if(item.kind==='enquiry'){setCreateLead(false);setRecoveryLeadId(item.id);setActiveTab('leads');}
+                      else {setInboxQuoteId(item.id);setQuotesSubTab('inbox');setActiveTab('quotes');}
+                    }}
+                    onReviewApprovals={()=>setActiveTab('autoreply')}
                     onNavigateLeads={() => setActiveTab('leads')}
+                    onAddEnquiry={() => {setRecoveryLeadId(null);setCreateLead(true);setActiveTab('leads');}}
                     onNavigateQuotes={() => { setQuotesSubTab('list'); setActiveTab('quotes'); }}
                     onNavigateInbox={() => { setQuotesSubTab('inbox'); setActiveTab('quotes'); }}
                     onNavigateIntegrations={() => setActiveTab('integrations')}
@@ -479,7 +496,7 @@ export function App() {
                   />
                 )}
 
-                {activeTab === 'leads' && <LeadInboxView timeZone={selectedBusiness.timeZone} key={selectedBusiness.id} businessId={selectedBusiness.id} onRefresh={() => refreshBusinessData(selectedBusiness.id)} />}
+                {activeTab === 'leads' && <LeadInboxView initialLeadId={recoveryLeadId} initialCreate={createLead} onCreateHandled={()=>setCreateLead(false)} onFocusHandled={()=>setRecoveryLeadId(null)} timeZone={selectedBusiness.timeZone} key={selectedBusiness.id} businessId={selectedBusiness.id} onRefresh={() => refreshBusinessData(selectedBusiness.id)} />}
                 {activeTab === 'quotes' && (
                   <div className="space-y-5">
                     <div className="no-scrollbar flex w-fit max-w-full overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--card)] p-1 shadow-xs">
@@ -491,6 +508,7 @@ export function App() {
                         <button
                           key={sub.id}
                           type="button"
+                          aria-pressed={quotesSubTab === sub.id}
                           onClick={() => setQuotesSubTab(sub.id as typeof quotesSubTab)}
                           className={`h-9 shrink-0 whitespace-nowrap rounded-lg px-4 text-sm font-medium ${
                             quotesSubTab === sub.id
@@ -533,7 +551,7 @@ export function App() {
                   </div>
                 )}
 
-                {activeTab === 'autoreply' && <PilotPanel key={selectedBusiness.id} businessId={selectedBusiness.id} section="approvals" />}
+                {activeTab === 'autoreply' && <PilotPanel key={selectedBusiness.id} businessId={selectedBusiness.id} section="approvals" onApprovalCount={count=>{if(currentBusiness.current===selectedBusiness.id)setApprovalCount(count);}} />}
                 {activeTab === 'integrations' && (
                   <div className="space-y-5">
                     <div className="no-scrollbar flex w-fit max-w-full overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--card)] p-1 shadow-xs">
@@ -545,6 +563,7 @@ export function App() {
                         <button
                           key={sub.id}
                           type="button"
+                          aria-pressed={integrationsSubTab === sub.id}
                           onClick={() => setIntegrationsSubTab(sub.id as typeof integrationsSubTab)}
                           className={`h-9 shrink-0 whitespace-nowrap rounded-lg px-4 text-sm font-medium ${
                             integrationsSubTab === sub.id
@@ -556,6 +575,7 @@ export function App() {
                         </button>
                       ))}
                     </div>
+                    <ToolsBoundary key={integrationsSubTab+selectedBusiness.id}><Suspense fallback={<p role="status">Loading integration tools…</p>}>
                     {integrationsSubTab === 'zapier' && (
                       <>
                         <ExternalConnectorsPanel key={`conn-${selectedBusiness.id}`} businessId={selectedBusiness.id} />
@@ -566,6 +586,7 @@ export function App() {
                       <WorkflowBuilderView key={selectedBusiness.id} businessId={selectedBusiness.id} />
                     )}
                     {integrationsSubTab === 'api' && <PilotPanel key={selectedBusiness.id} businessId={selectedBusiness.id} section="integrations" />}
+                    </Suspense></ToolsBoundary>
                   </div>
                 )}
 
@@ -580,6 +601,7 @@ export function App() {
                         <button
                           key={sub.id}
                           type="button"
+                          aria-pressed={settingsSubTab === sub.id}
                           onClick={() => setSettingsSubTab(sub.id as typeof settingsSubTab)}
                           className={`h-9 shrink-0 whitespace-nowrap rounded-lg px-4 text-sm font-medium ${
                             settingsSubTab === sub.id
@@ -604,7 +626,7 @@ export function App() {
                     )}
                     {settingsSubTab === 'settings' && <PilotPanel key={selectedBusiness.id} businessId={selectedBusiness.id} section="settings" />}
                     {settingsSubTab === 'settings' && (
-                      <SettingsView
+                      <ToolsBoundary key={selectedBusiness.id}><Suspense fallback={<p role="status">Loading settings…</p>}><SettingsView
                         business={selectedBusiness}
                         onSaved={async () => {
                           await refreshGlobal();
@@ -615,7 +637,7 @@ export function App() {
                           setActiveTab('home');
                         }}
                         onNotify={notify}
-                      />
+                      /></Suspense></ToolsBoundary>
                     )}
                   </div>
                 )}
@@ -705,7 +727,7 @@ export function App() {
           setSelectedBusinessId(bizId);
           setActiveTab(openAutomations ? 'integrations' : 'home');
           if (openAutomations) setIntegrationsSubTab('zapier');
-          notify('Client provisioned with workflows and API key.');
+          notify('Workspace ready. Review the Recovery Desk to get started.');
         }}
       />
     </div>

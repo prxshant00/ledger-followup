@@ -19,7 +19,7 @@
     "demo:setup": "tsx scripts/setup-demo.ts",
     "zapier:test": "node scripts/zapier-verify.mjs",
     "backup": "node scripts/backup.mjs",
-    "test:e2e": "playwright test",
+    "test:e2e": "node scripts/run-browser-tests.mjs",
     "test:ui": "npm run test:e2e"
   },
   "dependencies": {

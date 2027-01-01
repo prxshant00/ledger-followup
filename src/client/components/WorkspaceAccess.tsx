@@ -64,11 +64,11 @@ function EntryArt() {
     <aside className="entry-art">
       <LedgerMark />
       <div className="entry-copy">
-        <p>Enquiries &amp; follow-ups</p>
+        <p>Revenue recovery for service businesses</p>
         <h2>
-          From the first call
+          Make the enquiries
           <br />
-          to the final <em>yes.</em>
+          you already have <em>count.</em>
         </h2>
       </div>
       <svg viewBox="0 0 600 310" preserveAspectRatio="xMidYMax slice" fill="none" aria-hidden="true">

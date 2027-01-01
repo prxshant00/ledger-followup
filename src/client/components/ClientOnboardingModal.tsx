@@ -21,6 +21,7 @@ interface ProvisionResult {
   apiKey: string;
   workflowCount: number;
   live: boolean;
+  sample?:boolean;
   endpoints: { leads: string; quotes: string };
 }
 
@@ -86,6 +87,18 @@ export function ClientOnboardingModal({
     } catch {
       setError('Could not copy to clipboard.');
     }
+  };
+
+  const quickDemo=async()=>{
+    if(busy)return;
+    const existing=businesses.find(b=>b.isSample&&b.name==='Ledger Recovery Demo');
+    if(existing){await onCreated(existing.id,false);return;}
+    setBusy(true);setError('');
+    try{
+      const r=await fetch('/api/pilot/provision',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Ledger Recovery Demo',blueprintId:'plumbing_heating',timeZone:'Europe/London',includeSampleData:true})});
+      const d=await r.json();if(!r.ok)throw Error(d.error||'Could not create demo.');
+      setResult(d as ProvisionResult);
+    }catch(e){setError(e instanceof Error?e.message:'Could not create demo.');}finally{setBusy(false);}
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -161,11 +174,11 @@ export function ClientOnboardingModal({
               <CheckCircle2 size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
               <div>
                 <strong>{result.name}</strong> created in safe <strong>Test Mode</strong> ({result.sourceLabel}).{' '}
-                {result.workflowCount} visual workflow(s) and tailored follow-up templates are ready.
+                {result.sample?' Isolated fictional demo — live delivery permanently disabled.':` ${result.workflowCount} visual workflow(s) and tailored follow-up templates are ready.`}
               </div>
             </div>
 
-            <div className="space-y-1.5 rounded-xl border border-[var(--warning)]/40 bg-[var(--warning-soft)] p-3.5 text-xs">
+            {!result.sample&&<div className="space-y-1.5 rounded-xl border border-[var(--warning)]/40 bg-[var(--warning-soft)] p-3.5 text-xs">
               <p className="font-semibold">Copy this client API key now (shown once):</p>
               <div className="flex items-center justify-between gap-2">
                 <code className="break-all font-mono text-[var(--foreground)]">{result.apiKey}</code>
@@ -177,9 +190,9 @@ export function ClientOnboardingModal({
                   <Copy size={11} aria-hidden="true" /> {copied === 'API key' ? 'Copied' : 'Copy'}
                 </button>
               </div>
-            </div>
+            </div>}
 
-            <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--card-elevated)] p-3.5 text-xs">
+            {!result.sample&&<div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--card-elevated)] p-3.5 text-xs">
               <p className="font-semibold text-[var(--foreground)]">Zapier / n8n Intake URLs</p>
               <div className="flex items-center justify-between gap-2">
                 <code className="truncate font-mono">{origin}{result.endpoints.leads}</code>
@@ -201,19 +214,19 @@ export function ClientOnboardingModal({
                   {copied === 'Quotes URL' ? 'Copied' : 'Copy'}
                 </button>
               </div>
-            </div>
+            </div>}
 
-            <section aria-label="Managed service launch checklist" className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--card-elevated)] p-3.5 text-xs">
+            {result.sample?<section className="rounded-xl border border-[var(--border)] bg-[var(--card-elevated)] p-3 text-xs grid gap-2"><strong>Demo walkthrough</strong><p>Open the dashboard, start a recovery pilot, review the fictional missed call and two quote cases, then mark a fictional quote won or lost. Export the final outcome report. Do not import real contacts into this workspace.</p></section>:<section aria-label="Managed service launch checklist" className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--card-elevated)] p-3.5 text-xs">
               <p className="font-semibold text-[var(--foreground)]">Managed service launch checklist</p>
               <ol className="list-decimal space-y-1.5 pl-4 text-[var(--muted)]">
                 <li>Agree which enquiry sources, callback times and follow-up permissions the client uses.</li>
                 <li>Review the existing email connection and run a fictional enquiry through qualification and Approvals in Test Mode.</li>
                 <li>Confirm a real, controlled delivery, reply and opt-out test before enabling customer messaging.</li>
-                <li>Record the starting enquiry and quote pipeline, then review tracked won value and outstanding opportunities every 30 days.</li>
+                <li>Capture a 14-day recovery pilot from the Home Recovery Desk and use the aggregate outcome report to review progress.</li>
               </ol>
               <p className="text-[var(--muted)]">The basic qualification and reply drafts do not need an AI API. External phone, SMS and calendar providers are optional and may have separate costs.</p>
-              <button type="button" onClick={() => void copyText('Launch checklist','Managed service launch checklist\n1. Agree enquiry sources, callback times and follow-up permissions.\n2. Run a fictional enquiry in Test Mode.\n3. Verify controlled delivery, replies and opt-outs before enabling customer messaging.\n4. Review tracked won value and outstanding opportunities every 30 days.')} className="inline-flex items-center gap-1 font-semibold text-[var(--brand)] hover:underline"><Copy size={12} aria-hidden="true"/>{copied==='Launch checklist'?'Copied':'Copy launch checklist'}</button>
-            </section>
+              <button type="button" onClick={() => void copyText('Launch checklist','Managed service launch checklist\n1. Agree enquiry sources, callback times and follow-up permissions.\n2. Run a fictional enquiry in Test Mode.\n3. Verify controlled delivery, replies and opt-outs before enabling customer messaging.\n4. Capture a 14-day recovery pilot and review the aggregate outcome report.')} className="inline-flex items-center gap-1 font-semibold text-[var(--brand)] hover:underline"><Copy size={12} aria-hidden="true"/>{copied==='Launch checklist'?'Copied':'Copy launch checklist'}</button>
+            </section>}
 
             <div className="flex flex-wrap justify-end gap-2 pt-2">
               <button
@@ -221,19 +234,20 @@ export function ClientOnboardingModal({
                 onClick={() => void onCreated(result.businessId, false)}
                 className="h-10 rounded-lg border border-[var(--border)] px-4 text-xs font-semibold hover:border-[var(--brand)]"
               >
-                Open Dashboard
+                Open Recovery Desk
               </button>
-              <button
+              {!result.sample&&<button
                 type="button"
                 onClick={() => void onCreated(result.businessId, true)}
                 className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[var(--brand)] px-4 text-xs font-semibold text-white hover:bg-[var(--brand-hover)]"
               >
                 <Rocket size={14} aria-hidden="true" /> Open Client Automations
-              </button>
+              </button>}
             </div>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--brand-soft)] p-3 grid gap-2"><strong>See the product in action</strong><p className="text-xs text-[var(--muted)]">Open a separate fictional workspace with a missed call and two quote cases. Live delivery is permanently disabled.</p><button type="button" className="lead-secondary" disabled={busy} onClick={()=>void quickDemo()}>Open safe demo workspace</button></div>
             {/* Mode Switcher */}
             {businesses.length > 0 && (
               <div className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--border)] bg-[var(--card-elevated)] p-1 text-xs font-semibold">
@@ -386,7 +400,7 @@ export function ClientOnboardingModal({
                   onChange={(e) => setIncludeSampleData(e.target.checked)}
                   className="h-4 w-4 accent-[var(--brand)]"
                 />
-                Include 1 sample missed-call enquiry (useful for sales demos)
+                Create an isolated demo workspace with fictional enquiries and quotes (never live)
               </label>
             )}
 

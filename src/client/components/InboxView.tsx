@@ -17,6 +17,7 @@ import type {
 import { api } from '../lib/api';
 import { SpotlightCard } from './SpotlightCard';
 import { PilotRecordReply } from './PilotRecordReply';
+import {QuoteReviewPlanPanel} from './QuoteReviewPlanPanel';
 
 interface InboxViewProps {
   business: Business;
@@ -230,6 +231,7 @@ export function InboxView({ business, quotes, initialQuoteId, onRefresh, onGoToQ
                 </div>
               </div>
 
+              {['open','replied'].includes(activeQuote.status)&&<QuoteReviewPlanPanel key={activeQuote.id+'-'+activeQuote.updatedAt+'-'+activeQuote.lastReplyAt} businessId={business.id} quoteId={activeQuote.id}/>}
               {/* Message timeline */}
               <div className="max-h-[380px] min-h-[240px] space-y-3 overflow-y-auto p-5">
                 {messages.length === 0 ? (

@@ -1,10 +1,5 @@
-export function currencyForTimeZone(timeZone: string): string {
-  if (timeZone.startsWith('Asia/Kolkata') || timeZone.startsWith('Asia/Calcutta')) return 'INR';
-  if (timeZone.startsWith('Europe/London')) return 'GBP';
-  if (timeZone.startsWith('Europe/')) return 'EUR';
-  if (timeZone.startsWith('Australia/')) return 'AUD';
-  return 'USD';
-}
+import {currencyForTimeZone} from '../../shared/currency';
+export {currencyForTimeZone} from '../../shared/currency';
 
 export function formatMoney(amount: number, timeZone = 'UTC'): string {
   const currency = currencyForTimeZone(timeZone);
