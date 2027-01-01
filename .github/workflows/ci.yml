@@ -49,6 +49,11 @@ jobs:
           docker compose --env-file .env.pilot.local build app backup
           docker compose --env-file .env.pilot.local up -d --wait --wait-timeout 150 app
           docker compose --env-file .env.pilot.local exec -T app node -e "require('fs').accessSync('n8n/pilot/ledger-quote-intake.json')"
+          docker compose --env-file .env.pilot.local exec -T app node --input-type=module - seed < scripts/container-smoke.mjs
+          docker compose --env-file .env.pilot.local restart app
+          docker compose --env-file .env.pilot.local up -d --wait --wait-timeout 150 app
+          docker compose --env-file .env.pilot.local exec -T app node --input-type=module - check < scripts/container-smoke.mjs
           docker compose --env-file .env.pilot.local run --rm --no-deps backup node scripts/backup.mjs
           docker compose --env-file .env.pilot.local run --rm --no-deps backup node scripts/backup.mjs --health
+          docker compose --env-file .env.pilot.local run --rm --no-deps -T backup node --input-type=module - restore < scripts/container-smoke.mjs
           docker compose --env-file .env.pilot.local down --volumes

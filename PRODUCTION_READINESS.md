@@ -12,6 +12,7 @@ Assessment: 1 January 2027. Basis: `release/production-readiness` at `ceb32cc` (
 | Production smoke | Pass: health, access, intake deduplication, persistence, clean shutdown, SQLite backup and restore |
 | Encrypted recovery smoke | Pass: AES-256-GCM, wrong-key and tampered archive rejection, legacy restore, revoked access on recovery |
 | Zapier signed event self-test | Pass (local, no external provider calls) |
+| GitHub Actions (application and container jobs, commit `f098f52`) | Pass: browser smoke at 1280px/390px, application checks, Docker build/start and encrypted backup health |
 | npm dependency audit (all dependencies) | 0 known vulnerabilities reported at time of check |
 
 Tests use synthetic records, private temporary databases and simulated provider calls. No live emails, paid API calls or actual customer data were used.
@@ -28,8 +29,10 @@ Tests use synthetic records, private temporary databases and simulated provider 
 - [x] Lint, unit/API/integration, production build and recovery smoke
 - [x] Authentication/business scope, duplicate submissions, consent, approved sends, retry, reply and unsubscribe tests in simulated delivery
 - [x] Current dependency audit
-- [ ] Run browser-rendered responsive and accessibility checks on desktop and mobile. A Playwright UI smoke test is now configured in CI; the local Chromium executable is missing and the browser download was blocked. Await the CI result.
-- [ ] Run Docker image build, Compose configuration, health/start/restart and backup container checks on a Docker-enabled host; Docker is unavailable in this environment. CI is configured to run these.
+- [x] Browser-rendered quote workflow at desktop and phone viewport sizes (Playwright CI passed). This is a targeted smoke test, not a complete accessibility audit.
+- [ ] Review remaining screens with assistive technologies and real pilot users.
+- [x] Docker image build, Compose configuration, health/start and encrypted backup container checks passed in GitHub Actions.
+- [ ] Expanded container restart and authenticated restoration check added to CI; verify the new workflow result.
 - [ ] Configure the HTTPS domain, firewall, environment and monitor; verify with live test-only infrastructure.
 - [ ] Transfer encrypted archives to authorised off-host storage, configure its retention and validate a restore after host loss; keys must be separately protected.
 - [ ] Verify real outbound delivery and authenticated inbound reply/opt-out routing with controlled, explicitly authorised test accounts. SMTP alone requires manual reply handling; do not promise automated reply detection without a supported inbound integration.
