@@ -83,7 +83,13 @@ export function installPilot(app:Express,db:AppDatabase) {
   initPilotAgent(db);
   initPilotZapier(db);
   installSignIn(app,db);
-  app.get('/api/health',(_req,res)=>res.json({ok:true}));
+  app.get('/api/health',(_req,res)=>{
+    try {
+      if ((!app.locals.ready || app.locals.ready()) && db.prepare('SELECT 1 FROM app_state LIMIT 1').get())
+        return res.json({ok:true});
+    } catch { /* No database details in public responses. */ }
+    return res.status(503).json({ok:false});
+  });
   app.get('/unsubscribe/:token',(req,res)=>{
     if (!/^[A-Za-z0-9_-]{43}$/.test(req.params.token)) return res.status(404).send('Link not found.');
     res.type('html').send('<!doctype html><html lang="en"><meta name="viewport" content="width=device-width"><title>Unsubscribe</title><h1>Stop follow-ups</h1><form method="post"><button type="submit">Unsubscribe</button></form></html>');
@@ -242,8 +248,8 @@ export function installPilot(app:Express,db:AppDatabase) {
   installWorkspaceAccess(app,db);
   app.use('/api',(req,res,next)=>{
     const path = req.path;
-    if (/^\/(webhooks|integrations|test-mode|n8n)(\/|$)/.test(path) ||
-      (req.method!=='GET' && /\/(automation|workflows|auto-reply|simulate-reply|simulate-stop|send-reply|mock-fail-next)(\/|$)/.test(path)))
+    if (/^\/(webhooks|integrations|test-mode|n8n)(\/|$)/i.test(path) ||
+      (req.method!=='GET' && /\/(automation|workflows|auto-reply|simulate-reply|simulate-stop|send-reply|mock-fail-next)(\/|$)/i.test(path)))
       return fail(res,403,'Legacy automation is disabled in pilot mode.');
     next();
   });

@@ -68,8 +68,9 @@ export async function flushPilotNotices(db:AppDatabase,send:typeof fetch=fetch) 
   if (!liveReady() || !resendConfigured()) return;
   const rows=db.prepare("SELECT n.* FROM pilot_notices n JOIN pilot_settings s ON s.business_id=n.business_id WHERE n.state='pending' AND n.next_at<=? AND s.live=1 LIMIT 10").all(Date.now()) as any[];
   for(const row of rows) {
-    const enabled=db.prepare('SELECT s.notify_new,s.notify_due,b.owner_email FROM pilot_settings s JOIN businesses b ON b.id=s.business_id WHERE s.business_id=?').get(row.business_id) as any;
-    if (String(enabled?.owner_email||'').trim().toLowerCase()!==row.recipient.toLowerCase() || (row.kind==='new_enquiry'?enabled?.notify_new:enabled?.notify_due)===0 || (row.first_at && Date.now()-row.first_at>23*3600000)) {
+    if (stopping.has(db)) break;
+    const enabled=db.prepare('SELECT s.live,s.notify_new,s.notify_due,b.owner_email FROM pilot_settings s JOIN businesses b ON b.id=s.business_id WHERE s.business_id=?').get(row.business_id) as any;
+    if (!enabled?.live || String(enabled?.owner_email||'').trim().toLowerCase()!==row.recipient.toLowerCase() || (row.kind==='new_enquiry'?enabled?.notify_new:enabled?.notify_due)===0 || (row.first_at && Date.now()-row.first_at>23*3600000)) {
       db.prepare("UPDATE pilot_notices SET state='blocked' WHERE id=?").run(row.id);continue;
     }
     try {
@@ -175,6 +176,8 @@ async function sendViaConfiguredProvider(
     host,
     port,
     secure: port === 465,
+    requireTLS: port !== 465,
+    greetingTimeout: 12000,
     auth: { user, pass },
     connectionTimeout: 12000,
     socketTimeout: 15000,
@@ -207,9 +210,11 @@ export function verifyResend(raw: string, headers: Record<string,unknown>, secre
     return actual.length === expected.length && crypto.timingSafeEqual(actual,expected);
   });
 }
+const stopping = new WeakSet<AppDatabase>();
+export function stopDispatch(db: AppDatabase) { stopping.add(db); }
 const activeSchedulers = new WeakSet<AppDatabase>();
 export async function runPilotScheduler(db: AppDatabase, businessId?: number, send: typeof fetch = fetch) {
-  if (activeSchedulers.has(db)) return {runAt:iso(),sent:0,failed:0,retried:0,blocked:0,simulated:0};
+  if (stopping.has(db) || activeSchedulers.has(db)) return {runAt:iso(),sent:0,failed:0,retried:0,blocked:0,simulated:0};
   activeSchedulers.add(db);
   try { return await runPilotSchedulerUnlocked(db,businessId,send); } finally { activeSchedulers.delete(db); }
 }
@@ -217,6 +222,7 @@ async function runPilotSchedulerUnlocked(db: AppDatabase, businessId?: number, s
   const result = {runAt:iso(),sent:0,failed:0,retried:0,blocked:0,simulated:0};
   const businesses = (businessId ? db.prepare('SELECT * FROM businesses WHERE id=?').all(businessId) : db.prepare('SELECT * FROM businesses').all()) as any[];
   for (const row of businesses) {
+    if (stopping.has(db)) break;
     const b = mapBusinessRow(row);
     if (b.isSample) continue;
     const dueLeads=db.prepare("SELECT quote_id,revision FROM pilot_leads WHERE business_id=? AND converted=0 AND due_at<=? AND stage NOT IN ('won','lost','quoted')").all(b.id,iso()) as any[];
@@ -227,8 +233,20 @@ async function runPilotSchedulerUnlocked(db: AppDatabase, businessId?: number, s
     const local = getLocalDateAndTime(now,b.timeZone);
     if (!isWithinSendingHours(now,b.timeZone,b.sendingHoursStart,b.sendingHoursEnd)) continue;
     let sentToday = getSentTodayCount(db,b.id,now,b.timeZone);
-    const quotes = db.prepare("SELECT q.*,l.stage AS lead_stage,l.due_at AS lead_due_at,l.converted AS lead_converted,l.revision AS lead_revision FROM quotes q LEFT JOIN pilot_leads l ON l.quote_id=q.id AND l.business_id=q.business_id WHERE q.business_id=? AND q.status='open' AND q.consent=1 ORDER BY q.quote_date,q.id").all(b.id) as any[];
-    for (const qr of quotes) {
+    // Provider calls yield to edits, replies and pauses. Reload each candidate before composing.
+    const quotes = db.prepare("SELECT id FROM quotes WHERE business_id=? AND status='open' AND consent=1 ORDER BY quote_date,id").all(b.id);
+    const currentQuote = db.prepare(`SELECT q.*,l.stage AS lead_stage,l.due_at AS lead_due_at,
+      l.converted AS lead_converted,l.revision AS lead_revision
+      FROM quotes q LEFT JOIN pilot_leads l ON l.quote_id=q.id AND l.business_id=q.business_id
+      WHERE q.business_id=? AND q.id=? AND q.status='open' AND q.consent=1`);
+    const stillEnabled = db.prepare(`SELECT 1 FROM businesses b JOIN pilot_settings s ON s.business_id=b.id
+      WHERE b.id=? AND b.is_paused=0 AND b.updated_at=? AND s.live=1`);
+    const canContinue = () => !stopping.has(db) && liveReady() && stillEnabled.get(b.id,row.updated_at) &&
+      isWithinSendingHours(new Date(),b.timeZone,b.sendingHoursStart,b.sendingHoursEnd);
+    for (const item of quotes) {
+      if (stopping.has(db) || (live && !canContinue())) break;
+      const qr = currentQuote.get(b.id,item.id) as any;
+      if (!qr) continue;
       const q = mapQuoteRow(qr);
       if (!q.email || q.preferredChannel === 'sms' || isPersonSuppressed(db,b.id,q.email,null)) { result.blocked++; continue; }
       if (sentToday >= b.dailyCap) break;
@@ -322,7 +340,7 @@ async function runPilotSchedulerUnlocked(db: AppDatabase, businessId?: number, s
         JOIN businesses b ON b.id=d.business_id JOIN pilot_settings s ON s.business_id=b.id
         WHERE d.business_id=? AND d.id=? AND d.state IN ('approved','retry') AND b.is_paused=0 AND s.live=1`);
       for (const item of manualDrafts) {
-        if (sentToday >= b.dailyCap || !liveReady()) break;
+        if (sentToday >= b.dailyCap || !canContinue()) break;
         // Earlier sends may have yielded to a reply, pause or another change.
         const d = readDraft.get(b.id,item.id) as any;
         if (!d) continue;
@@ -380,8 +398,9 @@ export async function flushPilotEvents(db: AppDatabase, send?: typeof fetch) {
   if (!liveReady()) return;
   const rows = db.prepare("SELECT e.*,s.hook_url,s.hook_secret FROM pilot_events e JOIN pilot_settings s ON s.business_id=e.business_id WHERE s.live=1 AND e.state IN ('pending','retry') AND (e.next_at IS NULL OR e.next_at<=?) LIMIT 50").all(iso()) as any[];
   for (const e of rows) {
+    if (stopping.has(db)) break;
     if (!e.hook_url || !e.hook_secret) continue;
-    const claim = db.prepare("UPDATE pilot_events SET state='sending',attempts=attempts+1 WHERE id=? AND state IN ('pending','retry')").run(e.id);
+    const claim = db.prepare("UPDATE pilot_events SET state='sending',attempts=attempts+1 WHERE id=? AND state IN ('pending','retry') AND EXISTS (SELECT 1 FROM pilot_settings WHERE business_id=? AND live=1 AND hook_url=? AND hook_secret=?)").run(e.id,e.business_id,e.hook_url,e.hook_secret);
     if (!claim.changes) continue;
     try {
       const ts = String(Math.floor(Date.now()/1000));

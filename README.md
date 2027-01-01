@@ -37,7 +37,7 @@ All members of a business can read its customer and conversation history, includ
 
 ### Existing installations
 
-Back up the database and preserve the master key before updating. Start with live sending off. The app adds the account and session tables, a delivery provider column and a trigger that blocks pending sends for closed quotes or withdrawn consent. Existing businesses require no new accounts. Test with a fictional customer and a separate browser profile for the client. Confirm that signing out, resetting access and removing the client work before enabling customer delivery. Restoring a backup restores the account state at the time of the snapshot. Review access, old invitations, active sessions and pending messages before reopening a restored workspace.
+Back up the database and preserve the master key before updating. Start with live sending off. The app adds the account and session tables, a delivery provider column and a trigger that blocks pending sends for closed quotes or withdrawn consent. Existing businesses require no new accounts. Test with a fictional customer and a separate browser profile for the client. Confirm that signing out, resetting access and removing the client work before enabling customer delivery. Use the restore command below to disable old credentials and pending work on the restored copy.
 
 ## Local setup
 
@@ -49,7 +49,7 @@ Use Node.js 24 or newer. The application uses the built-in SQLite module.
 4. Sign in, select or create the business, and open Reports & Settings → Settings & Templates. The pilot controls show the delivery mode.
 5. Use Approvals to review test previews. No customer email is sent in test mode. The scheduler checks every 30 seconds during the configured business sending hours.
 
-For a local production build, run `npm run build` followed by `npm start`. The app serves its UI on port 4317 (or port 3000 when `NODE_ENV=production` or `PORT` is set). The local setup does not configure a public domain or email provider.
+For a local production build, run `npm run build` followed by `npm start`. The app serves its UI on port 4317 (or port 3000 when `NODE_ENV=production` or `PORT` is set). The local setup does not configure a public domain or email provider. Keep NODE_ENV unset for local HTTP. Production startup requires a valid HTTPS origin, administrator password, master key, absolute database path and compiled UI. Production also checks the database and attempts to decrypt existing integration credentials. Preserve the original master key across releases.
 
 ## Configure Resend and go live
 
@@ -69,7 +69,7 @@ Set these variables in the private environment file or hosting secret manager.
 | LEDGER_WEBHOOK_HOSTS | Comma-separated exact HTTPS hostnames allowed for outgoing webhooks |
 | LEDGER_ALERT_EMAIL | Administrator address for operational failure alerts |
 | LEDGER_ALLOW_LIVE | Set to 1 only after configuration and verification |
-| LEDGER_DB_PATH | Optional persistent SQLite file path |
+| LEDGER_DB_PATH | Absolute path to persistent SQLite storage in production, set by Compose |
 
 For provider contact unsubscribe events, enter the client's Resend audience ID in Settings. Each audience belongs to one Ledger business. Keep that audience in sync with your authorised contact management process. Unsubscribe links in Ledger emails work independently of audience sync.
 
@@ -90,7 +90,21 @@ The included deployment targets a single persistent Docker host. SQLite requires
 5. Configure an external uptime monitor for the HTTPS health URL. Configure `LEDGER_ALERT_EMAIL` for scheduler, email and webhook failure alerts. Check container logs with `docker compose -f compose.pilot.yml logs app backup`.
 6. The backup service creates a consistent SQLite backup daily in the separate backup volume and retains 14 days. Copy backups to encrypted off-host storage and test a restore before live use. A volume on the same host does not protect against host loss.
 
-For a one-off local backup, run `npm run backup`. Set `LEDGER_DB_PATH` and `LEDGER_BACKUP_DIR` when using non-default paths. To restore, stop the app, copy a verified backup to a new database path, point the app at that path and start it in test mode. Preserve the original database and master key. Check the restored data before switching live.
+### Release checks
+
+Run `npm ci`, `npm run lint`, `npm test`, `npm run build`, `node scripts/production-smoke.mjs`, `npm run zapier:test` and `npm audit --omit=dev`. The smoke test runs the built server with disposable credentials and a temporary database, checks a duplicate submission, backs up the open database and signs back into a restored copy. The Zapier command checks a sample signature locally. Verify real integrations separately with controlled addresses.
+
+Compose enables `LEDGER_TRUST_PROXY=1` for a single Caddy proxy. Keep port 3000 internal. Direct deployments must leave this setting off unless a trusted reverse proxy is the only route to the server. The application health check returns 503 until the scheduler has completed a cycle, if the latest cycle failed, if none has completed for five minutes, or if the database cannot be read. Monitor the HTTPS endpoint and the backup service's container health. A backup older than 26 hours fails its health check. Investigate unhealthy containers even if the process is still running.
+
+### Restoring a backup
+
+For a one-off local backup, run `npm run backup`. Set `LEDGER_DB_PATH` and `LEDGER_BACKUP_DIR` when using non-default paths. The backup job verifies integrity and foreign keys before publishing each snapshot. Store credentials, including the original master key, separately.
+
+1. For a recovery, stop the application and backup writer, keep the original files and set `LEDGER_ALLOW_LIVE=0`. Keep the site private during reconciliation.
+2. Run `node scripts/restore.mjs SNAPSHOT NEW_DATABASE` using a fresh target path. With Compose, run `docker compose --env-file .env.pilot.local -f compose.pilot.yml run --rm --no-deps backup node scripts/restore.mjs /backups/SNAPSHOT.db /app/data/recovered.db`. Use the real snapshot filename. The restore leaves the source untouched and refuses to replace a database.
+3. Point **both** the app and backup service at the new database path. For Compose, change both LEDGER_DB_PATH settings in compose.pilot.yml. Restart with the original master key and a fresh administrator password. Verify access, record counts and reports.
+4. Restoring disables business delivery, API keys, client logins, invitations, sessions and pending sends on the copy. Reconcile replies, bounces, opt-outs, changed permissions and deliveries since the backup with the provider before reconnecting integrations. Reset access for authorised clients and issue fresh keys. Check webhook destinations. Perform a controlled delivery and reply test before permitting customer email.
+5. For rollback, stop both writers and use the previous image with its matching pre-upgrade database in isolation. Keep live delivery off and reconcile intervening writes and provider activity before reopening.
 
 ## Business API
 

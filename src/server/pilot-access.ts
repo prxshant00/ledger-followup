@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import net from 'node:net';
 import type { Express, Request, Response } from 'express';
 import type { AppDatabase } from './db.js';
 import { digest, iso, limit, liveReady, randomToken } from './pilot-core.js';
@@ -38,11 +37,7 @@ function originAllowed(req: Request) {
   }
 }
 function clientIp(req: Request) {
-  const peer = req.socket?.remoteAddress || '';
-  const isLoopback = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
-  const cfIp = (req.get('cf-connecting-ip') || '').trim();
-  if (isLoopback && cfIp && net.isIP(cfIp)) return cfIp;
-  return req.ip || peer || 'unknown';
+  return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
 function derive(password: string, salt = crypto.randomBytes(16).toString('hex')) {

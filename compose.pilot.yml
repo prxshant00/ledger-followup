@@ -5,9 +5,19 @@ services:
     env_file: .env.pilot.local
     environment:
       NODE_ENV: production
+      PORT: "3000"
+      LEDGER_TRUST_PROXY: "1"
+      LEDGER_HOST: ${LEDGER_HOST:?Set LEDGER_HOST in the compose environment}
       LEDGER_DB_PATH: /app/data/followup.db
     volumes:
       - ledger-data:/app/data
+    stop_grace_period: 65s
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     expose:
       - "3000"
   proxy:
@@ -23,10 +33,21 @@ services:
       - caddy-data:/data
       - caddy-config:/config
     depends_on:
-      - app
+      app:
+        condition: service_healthy
   backup:
     build: .
     restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "scripts/backup.mjs", "--health"]
+      interval: 5m
+      timeout: 10s
+      retries: 2
+      start_period: 2m
     command: ["node","scripts/backup.mjs","--loop"]
     environment:
       LEDGER_DB_PATH: /app/data/followup.db
@@ -35,7 +56,8 @@ services:
       - ledger-data:/app/data
       - ledger-backups:/backups
     depends_on:
-      - app
+      app:
+        condition: service_healthy
 volumes:
   ledger-data:
   ledger-backups:

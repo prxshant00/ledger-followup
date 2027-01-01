@@ -2,20 +2,50 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, 'release/**']
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
           cache: npm
       - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - run: node scripts/production-smoke.mjs
       - run: npm run zapier:test
+  containers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check isolated app and backup containers
+        run: |
+          set -eu
+          umask 077
+          printf '%s\n' "LEDGER_ADMIN_PASSWORD=$(openssl rand -hex 24)" \
+            "LEDGER_MASTER_KEY=$(openssl rand -base64 32)" LEDGER_ALLOW_LIVE=0 \
+            LEDGER_HOST=ledger.example.test LEDGER_PUBLIC_URL=https://ledger.example.test > .env.pilot.local
+          export COMPOSE_FILE=compose.pilot.yml LEDGER_HOST=ledger.example.test
+          docker compose config --quiet
+          docker compose build app backup
+          docker compose up -d --wait --wait-timeout 150 app
+          docker compose exec -T app node -e "require('fs').accessSync('n8n/pilot/ledger-quote-intake.json')"
+          docker compose run --rm --no-deps backup node scripts/backup.mjs
+          docker compose run --rm --no-deps backup node scripts/backup.mjs --health
+          docker compose down --volumes
