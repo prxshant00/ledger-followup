@@ -7,6 +7,7 @@ if (existsSync(file)) {
   writeFileSync(file,[
     'LEDGER_ADMIN_PASSWORD=' + randomBytes(24).toString('base64url'),
     'LEDGER_MASTER_KEY=' + randomBytes(32).toString('base64'),
+    'LEDGER_BACKUP_KEY=' + randomBytes(32).toString('base64'),
     'LEDGER_ALLOW_LIVE=0',
     'LEDGER_PUBLIC_URL=',
     'LEDGER_REPLY_DOMAIN=',

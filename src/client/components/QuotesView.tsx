@@ -41,6 +41,7 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
   const [showImport, setShowImport] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
   const [editingQuote, setEditingQuote] = useState<Quote | null>(null);
+  const [savingQuote, setSavingQuote] = useState(false);
   const [csvText, setCsvText] = useState('');
   const [importResult, setImportResult] = useState<CsvImportResult | null>(null);
   const [importError, setImportError] = useState('');
@@ -54,7 +55,7 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
     service: '',
     quoteDate: new Date().toISOString().slice(0, 10),
     value: '0',
-    consent: true,
+    consent: false,
     preferredChannel: 'auto' as ChannelPreference,
     notes: '',
   });
@@ -87,10 +88,15 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
 
   const handleBulk = async (action: 'mark_won' | 'mark_lost' | 'mark_open' | 'enable_consent' | 'disable_consent' | 'delete') => {
     if (selectedIds.length === 0) return;
-    const res = await api.bulkQuotesAction(business.id, selectedIds, action);
-    setSelectedIds([]);
-    notify(`Updated ${res.affected} quote(s).`);
-    await onRefresh();
+    if (action === 'delete' && !window.confirm(`Permanently delete ${selectedIds.length} selected quote(s)?`)) return;
+    try {
+      const res = await api.bulkQuotesAction(business.id, selectedIds, action);
+      setSelectedIds([]);
+      notify(`Updated ${res.affected} quote(s).`);
+      await onRefresh();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not update selected quotes.', 'error');
+    }
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -120,20 +126,25 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
 
   const handleCreateQuote = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingQuote) return;
+    setSavingQuote(true);
     try {
       await api.createQuote(business.id, { ...newQuote, value: Number(newQuote.value || 0), status: 'open' });
       setShowAdd(false);
-      setNewQuote({ ...newQuote, name: '', email: '', phone: '', service: '', value: '0', notes: '' });
+      setNewQuote({ ...newQuote, name: '', email: '', phone: '', service: '', value: '0', notes: '', consent: false });
       notify('Quote added.');
       await onRefresh();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Could not create quote.', 'error');
+    } finally {
+      setSavingQuote(false);
     }
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingQuote) return;
+    if (!editingQuote || savingQuote) return;
+    setSavingQuote(true);
     try {
       await api.updateQuote(business.id, editingQuote.id, {
         name: editingQuote.name,
@@ -152,6 +163,8 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
       await onRefresh();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Could not update quote.', 'error');
+    } finally {
+      setSavingQuote(false);
     }
   };
 
@@ -161,24 +174,38 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
       return;
     }
     setExpandedQuoteId(quoteId);
-    const events = await api.getQuoteHistory(business.id, quoteId);
-    setHistoryMap((prev) => ({ ...prev, [quoteId]: events }));
+    try {
+      const events = await api.getQuoteHistory(business.id, quoteId);
+      setHistoryMap((prev) => ({ ...prev, [quoteId]: events }));
+    } catch (err) {
+      setExpandedQuoteId(null);
+      notify(err instanceof Error ? err.message : 'Could not load quote history.', 'error');
+    }
   };
 
   const handleStatus = async (quote: Quote, status: QuoteStatus) => {
-    await api.updateQuoteStatus(business.id, quote.id, status);
-    notify(`Marked "${quote.name}" as ${status}.`);
-    await onRefresh();
-    if (expandedQuoteId === quote.id) {
-      const events = await api.getQuoteHistory(business.id, quote.id);
-      setHistoryMap((prev) => ({ ...prev, [quote.id]: events }));
+    try {
+      await api.updateQuoteStatus(business.id, quote.id, status);
+      notify(`Marked "${quote.name}" as ${status}.`);
+      await onRefresh();
+      if (expandedQuoteId === quote.id) {
+        const events = await api.getQuoteHistory(business.id, quote.id);
+        setHistoryMap((prev) => ({ ...prev, [quote.id]: events }));
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not update quote status.', 'error');
     }
   };
 
   const handleDelete = async (quote: Quote) => {
-    await api.deleteQuote(business.id, quote.id);
-    notify(`Deleted quote "${quote.name}".`);
-    await onRefresh();
+    if (!window.confirm(`Permanently delete the quote for "${quote.name}"?`)) return;
+    try {
+      await api.deleteQuote(business.id, quote.id);
+      notify(`Deleted quote "${quote.name}".`);
+      await onRefresh();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not delete quote.', 'error');
+    }
   };
 
   return (
@@ -224,15 +251,15 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
           <form onSubmit={handleCreateQuote} className="space-y-4">
             <h2 className="text-base font-semibold">Add a New Quote</h2>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <input required placeholder="Customer name *" value={newQuote.name} onChange={(e) => setNewQuote({ ...newQuote, name: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
-              <input required placeholder="Service *" value={newQuote.service} onChange={(e) => setNewQuote({ ...newQuote, service: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
-              <input type="email" placeholder="Email" value={newQuote.email} onChange={(e) => setNewQuote({ ...newQuote, email: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
-              <input placeholder="Phone (+91... / +1...)" value={newQuote.phone} onChange={(e) => setNewQuote({ ...newQuote, phone: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+              <input required aria-label="Customer name" placeholder="Customer name *" value={newQuote.name} onChange={(e) => setNewQuote({ ...newQuote, name: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+              <input required aria-label="Service" placeholder="Service *" value={newQuote.service} onChange={(e) => setNewQuote({ ...newQuote, service: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+              <input type="email" aria-label="Email" placeholder="Email" value={newQuote.email} onChange={(e) => setNewQuote({ ...newQuote, email: e.target.value, consent: false })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+              <input aria-label="Phone" placeholder="Phone (e.g. +44...)" value={newQuote.phone} onChange={(e) => setNewQuote({ ...newQuote, phone: e.target.value, consent: false })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <input type="date" required value={newQuote.quoteDate} onChange={(e) => setNewQuote({ ...newQuote, quoteDate: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
-              <input type="number" min={0} placeholder="Value" value={newQuote.value} onChange={(e) => setNewQuote({ ...newQuote, value: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
-              <select value={newQuote.preferredChannel} onChange={(e) => setNewQuote({ ...newQuote, preferredChannel: e.target.value as ChannelPreference })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm">
+              <input aria-label="Quote date" type="date" required value={newQuote.quoteDate} onChange={(e) => setNewQuote({ ...newQuote, quoteDate: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+              <input type="number" min={0} aria-label="Value" placeholder="Value" value={newQuote.value} onChange={(e) => setNewQuote({ ...newQuote, value: e.target.value })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+              <select aria-label="Preferred channel" value={newQuote.preferredChannel} onChange={(e) => setNewQuote({ ...newQuote, preferredChannel: e.target.value as ChannelPreference })} className="min-h-[42px] rounded-lg border border-[var(--field-border)] px-3 text-sm">
                 <option value="auto">Channel: Auto</option>
                 <option value="email">Channel: Email</option>
                 <option value="sms">Channel: SMS</option>
@@ -242,10 +269,10 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
                 Consent given
               </label>
             </div>
-            <input placeholder="Notes (optional)" value={newQuote.notes} onChange={(e) => setNewQuote({ ...newQuote, notes: e.target.value })} className="min-h-[42px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+            <input aria-label="Notes" placeholder="Notes (optional)" value={newQuote.notes} onChange={(e) => setNewQuote({ ...newQuote, notes: e.target.value })} className="min-h-[42px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setShowAdd(false)} className="min-h-[40px] rounded-lg border border-[var(--border)] px-4 text-sm text-[var(--muted)]">Cancel</button>
-              <button type="submit" className="min-h-[40px] rounded-lg bg-[var(--brand)] px-5 text-sm font-medium text-white">Save Quote</button>
+              <button type="submit" disabled={savingQuote} className="min-h-[40px] rounded-lg bg-[var(--brand)] px-5 text-sm font-medium text-white disabled:opacity-60">{savingQuote ? "Saving…" : "Save Quote"}</button>
             </div>
           </form>
         </SpotlightCard>
@@ -472,37 +499,37 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
 
       {/* Edit Quote Modal */}
       {editingQuote && (
-        <div role="dialog" aria-modal="true" aria-label="Edit quote" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <form onSubmit={handleSaveEdit} className="w-full max-w-lg space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-6">
+        <div role="dialog" aria-modal="true" aria-label="Edit quote" className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4">
+          <form onSubmit={handleSaveEdit} className="my-auto w-full max-w-lg space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-6">
             <h2 className="text-lg font-semibold">Edit Quote — {editingQuote.name}</h2>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--muted)]">Customer Name</label>
-                <input required value={editingQuote.name} onChange={(e) => setEditingQuote({ ...editingQuote, name: e.target.value })} className="min-h-[40px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+                <label htmlFor="quote-edit-name" className="mb-1 block text-xs font-medium text-[var(--muted)]">Customer Name</label>
+                <input required id="quote-edit-name" value={editingQuote.name} onChange={(e) => setEditingQuote({ ...editingQuote, name: e.target.value })} className="min-h-[40px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--muted)]">Service</label>
-                <input required value={editingQuote.service} onChange={(e) => setEditingQuote({ ...editingQuote, service: e.target.value })} className="min-h-[40px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+                <label htmlFor="quote-edit-service" className="mb-1 block text-xs font-medium text-[var(--muted)]">Service</label>
+                <input required id="quote-edit-service" value={editingQuote.service} onChange={(e) => setEditingQuote({ ...editingQuote, service: e.target.value })} className="min-h-[40px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--muted)]">Email</label>
-                <input type="email" value={editingQuote.email ?? ''} onChange={(e) => setEditingQuote({ ...editingQuote, email: e.target.value || null })} className="min-h-[40px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+                <label htmlFor="quote-edit-email" className="mb-1 block text-xs font-medium text-[var(--muted)]">Email</label>
+                <input type="email" id="quote-edit-email" value={editingQuote.email ?? ''} onChange={(e) => setEditingQuote({ ...editingQuote, email: e.target.value || null, consent: false })} className="min-h-[40px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--muted)]">Phone</label>
-                <input value={editingQuote.phone ?? ''} onChange={(e) => setEditingQuote({ ...editingQuote, phone: e.target.value || null })} className="min-h-[40px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+                <label htmlFor="quote-edit-phone" className="mb-1 block text-xs font-medium text-[var(--muted)]">Phone</label>
+                <input id="quote-edit-phone" value={editingQuote.phone ?? ''} onChange={(e) => setEditingQuote({ ...editingQuote, phone: e.target.value || null, consent: false })} className="min-h-[40px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--muted)]">Quote Date</label>
-                <input type="date" value={editingQuote.quoteDate} onChange={(e) => setEditingQuote({ ...editingQuote, quoteDate: e.target.value })} className="min-h-[40px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+                <label htmlFor="quote-edit-quoteDate" className="mb-1 block text-xs font-medium text-[var(--muted)]">Quote Date</label>
+                <input type="date" id="quote-edit-quoteDate" value={editingQuote.quoteDate} onChange={(e) => setEditingQuote({ ...editingQuote, quoteDate: e.target.value })} className="min-h-[40px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--muted)]">Value</label>
-                <input type="number" min={0} value={editingQuote.value} onChange={(e) => setEditingQuote({ ...editingQuote, value: Number(e.target.value) })} className="min-h-[40px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
+                <label htmlFor="quote-edit-value" className="mb-1 block text-xs font-medium text-[var(--muted)]">Value</label>
+                <input type="number" min={0} id="quote-edit-value" value={editingQuote.value} onChange={(e) => setEditingQuote({ ...editingQuote, value: Number(e.target.value) })} className="min-h-[40px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm" />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--muted)]">Status</label>
-                <select value={editingQuote.status} onChange={(e) => setEditingQuote({ ...editingQuote, status: e.target.value as QuoteStatus })} className="min-h-[40px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm">
+                <label htmlFor="quote-edit-status" className="mb-1 block text-xs font-medium text-[var(--muted)]">Status</label>
+                <select id="quote-edit-status" value={editingQuote.status} onChange={(e) => setEditingQuote({ ...editingQuote, status: e.target.value as QuoteStatus })} className="min-h-[40px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm">
                   <option value="open">Open</option>
                   <option value="replied">Replied</option>
                   <option value="won">Won</option>
@@ -510,8 +537,8 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--muted)]">Preferred Channel</label>
-                <select value={editingQuote.preferredChannel} onChange={(e) => setEditingQuote({ ...editingQuote, preferredChannel: e.target.value as ChannelPreference })} className="min-h-[40px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm">
+                <label htmlFor="quote-edit-preferredChannel" className="mb-1 block text-xs font-medium text-[var(--muted)]">Preferred Channel</label>
+                <select id="quote-edit-preferredChannel" value={editingQuote.preferredChannel} onChange={(e) => setEditingQuote({ ...editingQuote, preferredChannel: e.target.value as ChannelPreference })} className="min-h-[40px] w-full rounded-lg border border-[var(--field-border)] px-3 text-sm">
                   <option value="auto">Auto</option>
                   <option value="email">Email</option>
                   <option value="sms">SMS</option>
@@ -523,12 +550,12 @@ export function QuotesView({ business, quotes, onRefresh, onOpenInbox, onNotify 
               Customer consented to follow-up messages
             </label>
             <div>
-              <label className="mb-1 block text-xs font-medium text-[var(--muted)]">Notes</label>
-              <textarea rows={2} value={editingQuote.notes ?? ''} onChange={(e) => setEditingQuote({ ...editingQuote, notes: e.target.value })} className="w-full rounded-lg border border-[var(--field-border)] p-2.5 text-sm" />
+              <label htmlFor="quote-edit-notes" className="mb-1 block text-xs font-medium text-[var(--muted)]">Notes</label>
+              <textarea rows={2} id="quote-edit-notes" value={editingQuote.notes ?? ''} onChange={(e) => setEditingQuote({ ...editingQuote, notes: e.target.value })} className="w-full rounded-lg border border-[var(--field-border)] p-2.5 text-sm" />
             </div>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setEditingQuote(null)} className="min-h-[40px] rounded-lg border border-[var(--border)] px-4 text-sm text-[var(--muted)]">Cancel</button>
-              <button type="submit" className="min-h-[40px] rounded-lg bg-[var(--brand)] px-5 text-sm font-medium text-white">Save Changes</button>
+              <button type="submit" disabled={savingQuote} className="min-h-[40px] rounded-lg bg-[var(--brand)] px-5 text-sm font-medium text-white disabled:opacity-60">{savingQuote ? "Saving…" : "Save Changes"}</button>
             </div>
           </form>
         </div>

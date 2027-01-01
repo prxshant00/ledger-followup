@@ -8,6 +8,7 @@
 scripts/*
 !scripts/backup.mjs
 !scripts/restore.mjs
+!scripts/backup-crypto.mjs
 !n8n/
 n8n/*
 !n8n/pilot/

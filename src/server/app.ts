@@ -59,6 +59,7 @@ import {
   isValidPhone,
   normalizeEmail,
   normalizePhone,
+  safeCsvCell,
 } from './csv.js';
 import {
   listAutoReplyRules,
@@ -138,12 +139,6 @@ function parseFollowUpDays(input: unknown): number[] {
     return Array.from(new Set(nums)).sort((a, b) => a - b);
   }
   return [2, 5, 14];
-}
-
-function escapeCsvCell(val: unknown): string {
-  const s = val === null || val === undefined ? '' : String(val);
-  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-  return s;
 }
 
 export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): express.Express {
@@ -1820,7 +1815,11 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
     const quoteDate = String(b.quoteDate ?? getLocalDateAndTime(getNow(db), biz.timeZone).dateStr).trim();
     const value = Number(b.value ?? 0);
     const status = (['open', 'replied', 'won', 'lost'].includes(b.status) ? b.status : 'open') as QuoteStatus;
-    const consent = Boolean(b.consent);
+    if (b.consent !== undefined && typeof b.consent !== 'boolean') {
+      res.status(400).json({ error: 'Consent must be a boolean.' });
+      return;
+    }
+    const consent = b.consent === true;
     const preferred = ['email', 'sms', 'auto'].includes(b.preferredChannel) ? b.preferredChannel : 'auto';
     const notes = String(b.notes ?? '').trim();
 
@@ -1889,24 +1888,37 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
     const phone = b.phone !== undefined ? normalizePhone(b.phone) : existing.phone;
     const value = b.value !== undefined ? Number(b.value) : existing.value;
     const status = (['open', 'replied', 'won', 'lost'].includes(b.status) ? b.status : existing.status) as QuoteStatus;
-    const consent = b.consent !== undefined ? Boolean(b.consent) : existing.consent === 1;
+    const contactChanged = email !== existing.email || phone !== existing.phone;
+    if (b.consent !== undefined && typeof b.consent !== 'boolean') {
+      res.status(400).json({ error: 'Consent must be a boolean.' });
+      return;
+    }
+    const consent = b.consent !== undefined ? b.consent : !contactChanged && existing.consent === 1;
     const preferred = ['email', 'sms', 'auto'].includes(b.preferredChannel) ? b.preferredChannel : existing.preferred_channel;
     const notes = b.notes !== undefined ? String(b.notes) : existing.notes ?? '';
 
-    if (!name || !service || (!email && !phone) || !Number.isFinite(value) || value < 0) {
+    if (!name || !service || (!email && !phone) || (email && !isValidEmail(email)) ||
+        (phone && !isValidPhone(phone)) || !Number.isFinite(value) || value < 0) {
       res.status(400).json({ error: 'Invalid quote fields.' });
       return;
     }
 
     const quoteDate =
       b.quoteDate && isValidDateYYYYMMDD(String(b.quoteDate)) ? String(b.quoteDate) : existing.quote_date;
+    // Converted enquiries retain their original intake identity for idempotent replays.
+    const dedupKey = String(existing.dedup_key).startsWith('lead:')
+      ? existing.dedup_key : buildDedupKey(email, phone, quoteDate, service);
+    if (db.prepare('SELECT id FROM quotes WHERE business_id=? AND dedup_key=? AND id<>?').get(bizId, dedupKey, quoteId)) {
+      res.status(409).json({ error: 'A quote with this contact, date, and service already exists.' });
+      return;
+    }
     const nowIso = getNowIso(db);
     db.prepare(`
       UPDATE quotes
       SET name = ?, phone = ?, email = ?, service = ?, quote_date = ?, value = ?, status = ?, consent = ?,
-          preferred_channel = ?, notes = ?, updated_at = ?
+          preferred_channel = ?, notes = ?, dedup_key = ?, updated_at = ?
       WHERE id = ? AND business_id = ?
-    `).run(name, phone, email, service, quoteDate, value, status, consent ? 1 : 0, preferred, notes, nowIso, quoteId, bizId);
+    `).run(name, phone, email, service, quoteDate, value, status, consent ? 1 : 0, preferred, notes, dedupKey, nowIso, quoteId, bizId);
 
     logQuoteEvent(db, bizId, quoteId, 'manual_updated', 'Quote details updated manually', nowIso);
     res.json(mapQuoteRow(db.prepare('SELECT * FROM quotes WHERE id = ?').get(quoteId)));
@@ -1951,7 +1963,7 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
           r.source ?? 'manual',
           r.notes ?? '',
         ]
-          .map(escapeCsvCell)
+          .map(safeCsvCell)
           .join(',')
       ),
     ];
