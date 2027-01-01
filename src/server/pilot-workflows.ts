@@ -1,6 +1,6 @@
 import type { AppDatabase } from './db.js';
 import { createAlert, logQuoteEvent } from './db.js';
-import { emitPilotEvent, iso } from './pilot-core.js';
+import { emitPilotEvent, iso, queuePilotDraft } from './pilot-core.js';
 
 export type WorkflowNodeCategory = 'trigger' | 'condition' | 'action';
 
@@ -116,12 +116,12 @@ export const NODE_CATALOG: NodeCatalogItem[] = [
   { type: 'set_stage', category: 'action', label: 'Update Stage', description: 'Moves an enquiry to a pipeline stage.', defaultConfig: { stage: 'follow_up_required' } },
   { type: 'add_note', category: 'action', label: 'Add Internal Note', description: 'Records a note in the activity timeline.', defaultConfig: { note: 'Reviewed by workflow automation.' } },
   { type: 'create_alert', category: 'action', label: 'Owner Alert', description: 'Creates an in-app alert needing attention.', defaultConfig: { title: 'Priority item needs review', message: 'Check this enquiry or quote in Ledger.' } },
-  { type: 'ai_draft', category: 'action', label: 'AI Draft (Review Only)', description: 'Prepares a PII-redacted low-cost AI draft note. Never sends email.', defaultConfig: { mode: 'note_only' } },
+  { type: 'ai_draft', category: 'action', label: 'AI Draft (Review Only)', description: 'Creates an internal task for an operator to generate and review an optional AI suggestion.', defaultConfig: { mode: 'note_only' } },
   { type: 'emit_event', category: 'action', label: 'Send Signed Event', description: 'Dispatches a signed event to Zapier / n8n webhooks.', defaultConfig: { eventType: 'hot_lead' } },
   { type: 'queue_approval', category: 'action', label: 'Queue for Approval', description: 'Places a follow-up in Approvals for human review. Never auto-sends.', defaultConfig: { subject: 'Following up on your enquiry' } },
-  { type: 'review_request', category: 'action', label: 'Google Review Request', description: 'Queues a post-job Google review request draft after a quote is won. Human-reviewed.', defaultConfig: { reviewUrl: 'https://g.page/r/YOUR-BUSINESS/review', delayHours: 2 } },
-  { type: 'appointment_reminder', category: 'action', label: 'Appointment Reminder', description: 'Queues a polite visit/callback reminder draft for human approval.', defaultConfig: { hoursBefore: 24, message: 'Quick reminder about your upcoming appointment.' } },
-  { type: 'invoice_reminder', category: 'action', label: 'Invoice Reminder', description: 'Queues a gentle post-job invoice check-in draft for human approval.', defaultConfig: { daysAfterWon: 7, message: 'Gentle reminder regarding your recent invoice.' } },
+  { type: 'review_request', category: 'action', label: 'Google Review Request', description: 'Creates an internal task to review a possible post-job review request. Does not schedule or send email.', defaultConfig: { reviewUrl: 'https://g.page/r/YOUR-BUSINESS/review', delayHours: 2 } },
+  { type: 'appointment_reminder', category: 'action', label: 'Appointment Reminder', description: 'Creates an internal task to review and schedule a visit reminder manually.', defaultConfig: { hoursBefore: 24, message: 'Quick reminder about your upcoming appointment.' } },
+  { type: 'invoice_reminder', category: 'action', label: 'Invoice Reminder', description: 'Creates an internal task to review and schedule an invoice reminder manually.', defaultConfig: { daysAfterWon: 7, message: 'Gentle reminder regarding your recent invoice.' } },
 ];
 
 const VALID_TYPES = new Set<string>(NODE_CATALOG.map((n) => n.type));
@@ -153,6 +153,10 @@ export function initVisualWorkflows(db: AppDatabase) {
       'created_at TEXT NOT NULL);' +
       'CREATE INDEX IF NOT EXISTS idx_visual_wf_runs ON pilot_visual_workflow_runs(business_id,workflow_id,id DESC);'
   );
+  db.exec(`CREATE TABLE IF NOT EXISTS pilot_visual_trigger_events (
+    business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+    trigger_type TEXT NOT NULL, event_key TEXT NOT NULL,
+    PRIMARY KEY(business_id,trigger_type,event_key))`);
   const cols = db.prepare('PRAGMA table_info(pilot_visual_workflows)').all() as Array<{ name: string }>;
   if (!cols.some((c) => c.name === 'zapier_url')) {
     db.exec("ALTER TABLE pilot_visual_workflows ADD COLUMN zapier_url TEXT NOT NULL DEFAULT ''");
@@ -194,6 +198,7 @@ export function validateWorkflowGraph(nodes: unknown, edges: unknown): string | 
 
   const ids = new Set<string>();
   let triggers = 0;
+  const triggerTypes = new Set<string>();
   for (const raw of nodes) {
     if (!raw || typeof raw !== 'object') return 'Invalid node entry.';
     const n = raw as any;
@@ -201,7 +206,11 @@ export function validateWorkflowGraph(nodes: unknown, edges: unknown): string | 
     if (ids.has(n.id)) return `Duplicate node ID: ${n.id}.`;
     ids.add(n.id);
     if (!VALID_TYPES.has(n.type)) return `Unsupported node type: ${String(n.type)}.`;
-    if (TRIGGER_TYPES.has(n.type)) triggers++;
+    if (TRIGGER_TYPES.has(n.type)) {
+      if (triggerTypes.has(n.type)) return `Duplicate trigger type: ${n.type}.`;
+      triggerTypes.add(n.type);
+      triggers++;
+    }
     if (typeof n.label !== 'string' || !n.label.trim() || n.label.length > 80) return 'Invalid node label.';
     if (typeof n.x !== 'number' || typeof n.y !== 'number' || !Number.isFinite(n.x) || !Number.isFinite(n.y)) {
       return 'Invalid node position.';
@@ -309,7 +318,8 @@ export function executeVisualWorkflow(
   businessId: number,
   workflowId: number,
   samplePayload: Record<string, any>,
-  mode: 'dry_run' | 'live' = 'dry_run'
+  mode: 'dry_run' | 'live' = 'dry_run',
+  actualTrigger?: 'lead_created' | 'quote_created' | 'reply_received' | 'quote_won' | 'follow_up_due'
 ): { status: number; body: WorkflowRunResult | { error: string } } {
   initVisualWorkflows(db);
   const row = db
@@ -318,8 +328,12 @@ export function executeVisualWorkflow(
   if (!row) return { status: 404, body: { error: 'Workflow not found.' } };
 
   const wf = mapWorkflow(row);
-  const trigger = wf.nodes.find((n) => TRIGGER_TYPES.has(n.type));
-  if (!trigger) return { status: 400, body: { error: 'Workflow has no trigger node.' } };
+  // A stored graph can have distinct trigger entry points. Real events must
+  // enter the matching trigger, not the first node in the stored graph.
+  const candidates = wf.nodes.filter((n) => TRIGGER_TYPES.has(n.type) && (!actualTrigger || n.type === actualTrigger));
+  const trigger = candidates[0];
+  if (!trigger || (mode==='live' && (!actualTrigger || candidates.length!==1)))
+    return { status: 400, body: { error: 'Workflow has no unique matching trigger node.' } };
 
   const nodeById = new Map(wf.nodes.map((n) => [n.id, n]));
   const outgoing = new Map<string, WorkflowEdge[]>();
@@ -362,6 +376,8 @@ export function executeVisualWorkflow(
     if (!node) continue;
 
     if (TRIGGER_TYPES.has(node.type)) {
+      // Do not cross into an unrelated trigger's branch via a graph edge.
+      if (node.id!==trigger.id) continue;
       steps.push({
         nodeId: node.id,
         nodeType: node.type,
@@ -405,7 +421,20 @@ export function executeVisualWorkflow(
         const nextStage = String(node.config.stage || 'follow_up_required');
         if (!VALID_STAGES.has(nextStage)) throw new Error('Invalid stage.');
         if (mode === 'live' && quoteId) {
-          db.prepare('UPDATE pilot_leads SET stage=?,updated_at=? WHERE business_id=? AND quote_id=? AND converted=0').run(nextStage, iso(), businessId, quoteId);
+          const lead=db.prepare(`SELECT l.stage,q.status FROM pilot_leads l JOIN quotes q ON q.id=l.quote_id AND q.business_id=l.business_id
+            WHERE l.business_id=? AND l.quote_id=? AND l.converted=0`).get(businessId,quoteId) as any;
+          if (!lead || ['won','lost'].includes(lead.status)) {
+            steps.push({nodeId:node.id,nodeType:node.type,label:node.label,status:'blocked',message:'Record is not an active enquiry.'});
+            continue;
+          }
+          const at=iso(), terminal=['won','lost'].includes(nextStage);
+          db.prepare('UPDATE pilot_leads SET stage=?,due_at=CASE WHEN ? THEN NULL ELSE due_at END,updated_at=? WHERE business_id=? AND quote_id=?')
+            .run(nextStage,Number(terminal),at,businessId,quoteId);
+          if (terminal) {
+            db.prepare('UPDATE quotes SET status=?,updated_at=? WHERE business_id=? AND id=?').run(nextStage,at,businessId,quoteId);
+            if (nextStage==='won') emitPilotEvent(db,businessId,'won',{leadId:quoteId,source:'visual_workflow'});
+          }
+          logQuoteEvent(db,businessId,quoteId,'status_changed','Workflow moved enquiry to '+nextStage,at);
         }
         context.stage = nextStage;
         msg = mode === 'dry_run' ? `Would set stage to "${nextStage}".` : `Updated stage to "${nextStage}".`;
@@ -419,45 +448,37 @@ export function executeVisualWorkflow(
         if (mode === 'live') createAlert(db, businessId, quoteId, 'new_enquiry', title, body, iso());
         msg = mode === 'dry_run' ? `Would raise owner alert: "${title}".` : `Created owner alert: "${title}".`;
       } else if (node.type === 'ai_draft') {
-        stepStatus = 'executed';
-        msg = 'Draft-only guardrail: queued for PII-redacted low-cost AI summary/draft (never auto-sent).';
+        if (mode === 'live' && quoteId)
+          createAlert(db,businessId,quoteId,'new_enquiry','AI suggestion needs review','Open the enquiry and generate a suggestion only after confirming data sharing.',iso());
+        msg = mode==='dry_run'?'Would create a task for optional, operator-approved AI assistance.':'Created an internal AI review task. No model was called and no email was sent.';
       } else if (node.type === 'emit_event') {
         const eventType = String(node.config.eventType || 'hot_lead');
         if (mode === 'live') emitPilotEvent(db, businessId, eventType, { quoteId, source: 'visual_workflow' });
         msg = mode === 'dry_run' ? `Would emit signed "${eventType}" event to Zapier/n8n.` : `Emitted signed "${eventType}" event.`;
       } else if (node.type === 'queue_approval') {
-        stepStatus = context.consent ? 'executed' : 'blocked';
-        msg = context.consent
-          ? 'Queued draft for explicit human review in Approvals (never auto-sent).'
-          : 'Blocked: customer has not granted email consent.';
-      } else if (node.type === 'review_request') {
-        const reviewUrl = String(node.config.reviewUrl || '').trim();
-        const delayHours = Number(node.config.delayHours ?? 2);
-        stepStatus = context.consent ? 'executed' : 'blocked';
-        if (mode === 'live' && context.consent && quoteId) {
-          logQuoteEvent(db, businessId, quoteId, 'updated', 'Review request queued', iso(), `Draft scheduled (+${delayHours}h) for ${reviewUrl || 'Google Review link'}`);
+        stepStatus=context.consent && (mode==='dry_run' || context.hasEmail)?'executed':'blocked';
+        msg=stepStatus==='blocked'?'Blocked: a valid email and permission are required.':'Would queue a draft for human review.';
+        if (mode==='live' && stepStatus!=='blocked' && quoteId) {
+          const pending=db.prepare(`SELECT id FROM pilot_deliveries WHERE business_id=? AND quote_id=?
+            AND state IN ('queued','simulated','awaiting_approval','approved','retry','sending')`).get(businessId,quoteId);
+          if (pending) msg='A follow-up is already queued; review it in Approvals or delivery history.';
+          else {
+            const business=db.prepare('SELECT name FROM businesses WHERE id=?').get(businessId) as any;
+            const subject=String(node.config.subject || 'Following up on your enquiry');
+            const body=String(node.config.body || `Hi ${context.name},\n\nWe are following up on your ${context.service} enquiry. Please reply if you have any questions or would like to discuss the next steps.\n\nKind regards,\n${business.name}`);
+            const queued=queuePilotDraft(db,businessId,quoteId,subject,body);
+            if (queued.status!==201) {
+              stepStatus='blocked'; msg=String((queued.body as any).error);
+            } else msg='Draft added to Approvals. Test previews cannot be approved; live drafts require human review.';
+          }
         }
-        msg = context.consent
-          ? `Review request draft prepared (+${delayHours}h delay) for human approval${reviewUrl ? ` (${reviewUrl})` : ''}.`
-          : 'Blocked: customer has not granted email consent for review requests.';
-      } else if (node.type === 'appointment_reminder') {
-        const hoursBefore = Number(node.config.hoursBefore ?? 24);
-        stepStatus = context.consent ? 'executed' : 'blocked';
-        if (mode === 'live' && context.consent && quoteId) {
-          logQuoteEvent(db, businessId, quoteId, 'updated', 'Appointment reminder queued', iso(), `Draft scheduled (-${hoursBefore}h before visit)`);
-        }
-        msg = context.consent
-          ? `Appointment reminder draft queued (-${hoursBefore}h) for human approval.`
-          : 'Blocked: customer has not granted email consent for reminders.';
-      } else if (node.type === 'invoice_reminder') {
-        const daysAfter = Number(node.config.daysAfterWon ?? 7);
-        stepStatus = context.consent ? 'executed' : 'blocked';
-        if (mode === 'live' && context.consent && quoteId) {
-          logQuoteEvent(db, businessId, quoteId, 'updated', 'Invoice reminder queued', iso(), `Draft scheduled (+${daysAfter}d after won job)`);
-        }
-        msg = context.consent
-          ? `Invoice reminder draft queued (+${daysAfter}d) for human approval.`
-          : 'Blocked: customer has not granted email consent for invoice reminders.';
+      } else if (['review_request','appointment_reminder','invoice_reminder'].includes(node.type)) {
+        stepStatus=context.consent?'executed':'blocked';
+        const task=node.type==='review_request'?'Review request':node.type==='appointment_reminder'?'Appointment reminder':'Invoice reminder';
+        msg=stepStatus==='blocked'?'Blocked: customer has not granted email permission.':
+          mode==='dry_run'?`Would create an internal task for ${task.toLowerCase()}.`:`Created an internal ${task.toLowerCase()} task; no email is scheduled or sent.`;
+        if (mode==='live' && stepStatus!=='blocked' && quoteId)
+          createAlert(db,businessId,quoteId,'new_enquiry',task+' needs review','Verify the customer context and timing before manually preparing communication.',iso());
       }
 
       steps.push({ nodeId: node.id, nodeType: node.type, label: node.label, status: stepStatus, message: msg });
@@ -504,11 +525,30 @@ export function triggerVisualWorkflowsForEvent(
     try {
       const nodes = JSON.parse(row.nodes_json) as WorkflowNode[];
       if (!nodes.some((n) => n.type === triggerType)) continue;
-      const run = executeVisualWorkflow(db, businessId, row.id, payload, 'live');
+      const run = executeVisualWorkflow(db, businessId, row.id, payload, 'live', triggerType);
       if (run.status === 200) results.push(run.body as WorkflowRunResult);
     } catch {
       // Never block intake if a single workflow fails
     }
   }
   return results;
+}
+
+// Use the same database-backed context for manual, imported and API records.
+// A durable identity prevents a recurring scheduler tick from repeating a due event.
+export function fireQuoteWorkflow(
+  db:AppDatabase,businessId:number,quoteId:number,
+  trigger:'lead_created'|'quote_created'|'reply_received'|'quote_won'|'follow_up_due',eventKey?:string
+) {
+  initVisualWorkflows(db);
+  const q=db.prepare(`SELECT q.*,l.stage AS lead_stage,COALESCE(l.hot,f.hot,0) AS hot
+    FROM quotes q LEFT JOIN pilot_leads l ON l.quote_id=q.id AND l.business_id=q.business_id
+    LEFT JOIN pilot_quote_flags f ON f.quote_id=q.id AND f.business_id=q.business_id
+    WHERE q.business_id=? AND q.id=?`).get(businessId,quoteId) as any;
+  if (!q) return;
+  if (eventKey && !db.prepare('INSERT OR IGNORE INTO pilot_visual_trigger_events VALUES (?,?,?)').run(businessId,trigger,eventKey).changes) return;
+  return triggerVisualWorkflowsForEvent(db,businessId,trigger,{
+    quoteId,name:q.name,service:q.service,source:q.source,value:q.value,
+    stage:q.lead_stage || q.status,consent:Boolean(q.consent),hot:Boolean(q.hot),email:q.email,
+  });
 }

@@ -9,3 +9,8 @@ pilot-snapshot-*/
 n8n/data/
 *.log
 
+
+!.env.backup.example
+
+playwright-report/
+test-results/

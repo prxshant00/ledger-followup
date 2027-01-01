@@ -203,6 +203,18 @@ export function ClientOnboardingModal({
               </div>
             </div>
 
+            <section aria-label="Managed service launch checklist" className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--card-elevated)] p-3.5 text-xs">
+              <p className="font-semibold text-[var(--foreground)]">Managed service launch checklist</p>
+              <ol className="list-decimal space-y-1.5 pl-4 text-[var(--muted)]">
+                <li>Agree which enquiry sources, callback times and follow-up permissions the client uses.</li>
+                <li>Review the existing email connection and run a fictional enquiry through qualification and Approvals in Test Mode.</li>
+                <li>Confirm a real, controlled delivery, reply and opt-out test before enabling customer messaging.</li>
+                <li>Record the starting enquiry and quote pipeline, then review tracked won value and outstanding opportunities every 30 days.</li>
+              </ol>
+              <p className="text-[var(--muted)]">The basic qualification and reply drafts do not need an AI API. External phone, SMS and calendar providers are optional and may have separate costs.</p>
+              <button type="button" onClick={() => void copyText('Launch checklist','Managed service launch checklist\n1. Agree enquiry sources, callback times and follow-up permissions.\n2. Run a fictional enquiry in Test Mode.\n3. Verify controlled delivery, replies and opt-outs before enabling customer messaging.\n4. Review tracked won value and outstanding opportunities every 30 days.')} className="inline-flex items-center gap-1 font-semibold text-[var(--brand)] hover:underline"><Copy size={12} aria-hidden="true"/>{copied==='Launch checklist'?'Copied':'Copy launch checklist'}</button>
+            </section>
+
             <div className="flex flex-wrap justify-end gap-2 pt-2">
               <button
                 type="button"

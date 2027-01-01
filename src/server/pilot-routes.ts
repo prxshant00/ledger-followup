@@ -2,7 +2,7 @@ import type { Express, Request, Response, NextFunction } from 'express';
 import { installSignIn, installWorkspaceAccess } from './pilot-access.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getLeads, getLead, createLead, updateLead, leadAction, leadTimeline } from './pilot-leads.js';
+import { getLeads, getLead, createLead, updateLead, leadAction, leadTimeline, type LeadAction } from './pilot-leads.js';
 import { activeAiModel, aiConfigured, suggestEnquiry } from './pilot-ai.js';
 import {
   createVisualWorkflow,
@@ -10,7 +10,7 @@ import {
   executeVisualWorkflow,
   initVisualWorkflows,
   listVisualWorkflows,
-  triggerVisualWorkflowsForEvent,
+  fireQuoteWorkflow,
   updateVisualWorkflow,
 } from './pilot-workflows.js';
 import {
@@ -32,12 +32,12 @@ import {
   listZapierMcpTools,
   saveZapierConfig,
 } from './pilot-zapier.js';
-import { leadReport, leadReportCsv } from './pilot-lead-report.js';
+import { leadReport, leadReportCsv, leadSummaryCsv } from './pilot-lead-report.js';
 import { allowedWebhookUrl } from './webhook-transport.js';
 import type { AppDatabase } from './db.js';
 import { logQuoteEvent, createAlert } from './db.js';
-import { isValidEmail, isValidDateYYYYMMDD, buildDedupKey, normalizeEmail } from './csv.js';
-import { digest, randomToken, iso, initPilot, limit, encryptSecret, liveReady, verifyResend, emitPilotEvent, stopContact, recordReply, runPilotScheduler, flushPilotEvents } from './pilot-core.js';
+import { isValidEmail, isValidDateYYYYMMDD, buildDedupKey, normalizeEmail, normalizePhone, isValidPhone, findDuplicateQuote } from './csv.js';
+import { digest, randomToken, iso, initPilot, limit, encryptSecret, liveReady, verifyResend, emitPilotEvent, stopContact, recordReply, runPilotScheduler, flushPilotEvents, queuePilotDraft } from './pilot-core.js';
 import { isPersonSuppressed } from './scheduler.js';
 
 type RawRequest = Request & {rawBody?:string; businessId?:number};
@@ -63,7 +63,7 @@ function idempotent(db:AppDatabase,req:RawRequest,res:Response,operation:()=>{st
     db.prepare('INSERT INTO pilot_requests(business_id,key,hash,status,body,created_at) VALUES (?,?,?,?,?,?)').run(b,key,hash,result.status,JSON.stringify(result.body),iso());
     db.exec('COMMIT');
     return res.status(result.status).json(result.body);
-  } catch (e) { db.exec('ROLLBACK'); console.error('[pilot API]',e instanceof Error ? e.message : 'request failed'); return fail(res,500,'Request could not be completed.'); }
+  } catch (e) { db.exec('ROLLBACK'); console.error('[pilot API] request failed'); return fail(res,500,'Request could not be completed.'); }
 }
 function validateQuote(body:any,partial:boolean):string | null {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return 'A JSON object is required.';
@@ -71,8 +71,9 @@ function validateQuote(body:any,partial:boolean):string | null {
   if (Object.keys(body).some(k=>!allowed.includes(k))) return 'Unknown quote field.';
   for (const k of ['name','service']) if ((!partial || k in body) && (typeof body[k] !== 'string' || !body[k].trim() || body[k].length>200)) return 'Invalid ' + k + '.';
   if ((!partial || 'quoteDate' in body) && (typeof body.quoteDate !== 'string' || !isValidDateYYYYMMDD(body.quoteDate))) return 'Invalid quoteDate.';
-  if ('email' in body && (typeof body.email !== 'string' || body.email.length>254 || !isValidEmail(body.email))) return 'Invalid email.';
+  if ('email' in body && (typeof body.email !== 'string' || body.email.length>254 || (body.email.trim() && !isValidEmail(body.email.trim())))) return 'Invalid email.';
   for (const k of ['phone','externalId','source','notes']) if (k in body && (typeof body[k] !== 'string' || body[k].length>(k==='notes'?10000:200))) return 'Invalid ' + k + '.';
+  if ('phone' in body && body.phone.trim() && !isValidPhone(body.phone)) return 'Invalid phone.';
   if ('value' in body && (typeof body.value !== 'number' || !Number.isFinite(body.value) || body.value<0 || body.value>100000000)) return 'Invalid value.';
   for (const k of ['consent','hot']) if (k in body && typeof body[k] !== 'boolean') return 'Invalid ' + k + '.';
   return null;
@@ -122,12 +123,20 @@ export function installPilot(app:Express,db:AppDatabase) {
         const data = event.data;
         if (event.type === 'email.received' && received) {
           const recipients = Array.isArray(received.to) ? received.to : Array.isArray(data.to) ? data.to : [];
+          const matched=new Set<number>();
           for (const recipient of recipients) {
             const address = String(recipient).match(/<([^<>]+)>/)?.[1] || String(recipient);
             const match = /^reply\+([a-z0-9_-]{43})@/i.exec(address);
             if (!match || address.split('@')[1]?.toLowerCase() !== (process.env.LEDGER_REPLY_DOMAIN || '').toLowerCase()) continue;
-            const d = db.prepare('SELECT d.business_id,d.quote_id,q.email FROM pilot_deliveries d JOIN quotes q ON q.id=d.quote_id AND q.business_id=d.business_id WHERE d.token=?').get(match[1]) as any;
-            if (d && emailFrom(received.from || data.from) === String(d.email).toLowerCase()) recordReply(db,d.business_id,d.quote_id,String(received.text || received.subject || 'Email reply').slice(0,10000));
+            const d = db.prepare("SELECT id,business_id,quote_id,json_extract(payload,'$.to') AS email FROM pilot_deliveries WHERE token=? AND first_attempt IS NOT NULL").get(match[1]) as any;
+            if (d && !matched.has(d.quote_id) && emailFrom(received.from || data.from) === String(d.email).toLowerCase()) {
+              matched.add(d.quote_id);
+              // Only the verified provider callback records confirmed reply evidence.
+              // Manual reply records intentionally cannot establish this metric.
+              db.prepare('INSERT INTO pilot_confirmed_reply_receipts(business_id,quote_id,delivery_id,observed_at) VALUES (?,?,?,?)')
+                .run(d.business_id,d.quote_id,d.id,iso());
+              recordReply(db,d.business_id,d.quote_id,String(received.text || received.subject || 'Email reply').slice(0,10000),d.email);
+            }
           }
         } else if (['email.bounced','email.complained','email.suppressed','email.failed'].includes(event.type)) {
           const d = db.prepare('SELECT d.*,q.email FROM pilot_deliveries d JOIN quotes q ON q.id=d.quote_id AND q.business_id=d.business_id WHERE d.provider_id=?').get(String(data.email_id || '')) as any;
@@ -140,7 +149,11 @@ export function installPilot(app:Express,db:AppDatabase) {
             emitPilotEvent(db,d.business_id,'failed_send',{quoteId:d.quote_id,deliveryId:d.id,reason:event.type});
           }
         } else if (event.type === 'email.delivered') {
-          db.prepare("UPDATE pilot_deliveries SET state='delivered',updated_at=? WHERE provider_id=? AND state='accepted'").run(iso(),String(data.email_id || ''));
+          const providerId=String(data.email_id || '');
+          const delivery=db.prepare('SELECT id FROM pilot_deliveries WHERE provider_id=?').get(providerId);
+          if (!delivery && providerId && db.prepare("SELECT 1 FROM pilot_deliveries WHERE state IN ('sending','retry') AND first_attempt IS NOT NULL AND provider_id IS NULL LIMIT 1").get())
+            throw new Error('Provider delivery not yet recorded');
+          db.prepare("UPDATE pilot_deliveries SET state='delivered',updated_at=? WHERE provider_id=? AND state='accepted'").run(iso(),providerId);
         } else if (event.type === 'contact.updated' && data.unsubscribed === true && typeof data.email === 'string') {
           const audience=db.prepare('SELECT business_id FROM pilot_audiences WHERE audience_id=?').get(String(data.audience_id || '')) as any;
           if (audience) stopContact(db,audience.business_id,data.email,'Provider unsubscribe');
@@ -164,21 +177,7 @@ export function installPilot(app:Express,db:AppDatabase) {
     if (!validId(req.params.id)) return fail(res,400,'Invalid enquiry ID.');
     const r=getLead(db,req.businessId!,Number(req.params.id)); return res.status(r.status).json(r.body);
   });
-  app.post('/api/v1/leads',(req:RawRequest,res)=>idempotent(db,req,res,()=>{
-    const r=createLead(db,req.businessId!,req.body);
-    if (r.status===201) {
-      triggerVisualWorkflowsForEvent(db,req.businessId!,'lead_created',{
-        quoteId:(r.body as any).id,
-        name:req.body?.name,
-        service:req.body?.service,
-        source:req.body?.source,
-        value:Number(req.body?.value || 0),
-        consent:Boolean(req.body?.consent),
-        email:req.body?.email,
-      });
-    }
-    return r;
-  }));
+  app.post('/api/v1/leads',(req:RawRequest,res)=>idempotent(db,req,res,()=>createLead(db,req.businessId!,req.body)));
   app.patch('/api/v1/leads/:id',(req:RawRequest,res)=>idempotent(db,req,res,()=>validId(req.params.id)?updateLead(db,req.businessId!,Number(req.params.id),req.body):{status:400,body:{error:'Invalid enquiry ID.'}}));
   app.post('/api/v1/leads/:id/:action',(req:RawRequest,res)=>idempotent(db,req,res,()=>{
     if (!validId(req.params.id) || (typeof req.params.action!=='string' || !['reply','opt-out','note'].includes(req.params.action))) return {status:400,body:{error:'Invalid enquiry action.'}};
@@ -192,16 +191,18 @@ export function installPilot(app:Express,db:AppDatabase) {
     const error=validateQuote(req.body,false);
     if (error) return {status:400,body:{error}};
     const v=req.body, b=req.businessId!;
-    const email=v.email ? normalizeEmail(v.email) : null;
-    const dedup=buildDedupKey(email,v.phone || null,v.quoteDate,v.service);
-    const existing=db.prepare('SELECT id FROM quotes WHERE business_id=? AND dedup_key=?').get(b,dedup) as any;
+    const email=normalizeEmail(v.email), phone=normalizePhone(v.phone);
+    if (!email && !phone) return {status:400,body:{error:'An email or phone number is required.'}};
+    if (v.consent && !email) return {status:400,body:{error:'Email consent requires a valid email address.'}};
+    const dedup=buildDedupKey(email,phone,v.quoteDate,v.service);
+    const existing=findDuplicateQuote(db,b,email,phone,v.quoteDate,v.service) || db.prepare('SELECT id FROM quotes WHERE business_id=? AND dedup_key=?').get(b,dedup) as any;
     if (existing) return {status:409,body:{error:'Quote already exists.',id:existing.id}};
     const at=iso();
-    const inserted=db.prepare("INSERT INTO quotes(business_id,name,email,phone,service,quote_date,value,status,consent,preferred_channel,dedup_key,notes,external_id,source,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'open',?,'email',?,?,?,?,?,?)").run(b,v.name.trim(),email,v.phone || null,v.service.trim(),v.quoteDate,v.value || 0,v.consent?1:0,dedup,v.notes || '',v.externalId || null,v.source || 'api',at,at);
+    const inserted=db.prepare("INSERT INTO quotes(business_id,name,email,phone,service,quote_date,value,status,consent,preferred_channel,dedup_key,notes,external_id,source,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'open',?,'email',?,?,?,?,?,?)").run(b,v.name.trim(),email,phone,v.service.trim(),v.quoteDate,v.value || 0,v.consent?1:0,dedup,v.notes || '',v.externalId || null,v.source || 'api',at,at);
     const id=Number(inserted.lastInsertRowid);
     logQuoteEvent(db,b,id,'created','Quote created through API',at);
     if (v.hot) { db.prepare('INSERT INTO pilot_quote_flags(business_id,quote_id,hot) VALUES (?,?,1)').run(b,id); emitPilotEvent(db,b,'hot_lead',{quoteId:id}); }
-    triggerVisualWorkflowsForEvent(db,b,'quote_created',{quoteId:id,name:v.name,service:v.service,source:v.source||'api',value:v.value||0,consent:Boolean(v.consent),email});
+    fireQuoteWorkflow(db,b,id,'quote_created');
     return {status:201,body:{id}};
   }));
   app.patch('/api/v1/quotes/:id',(req:RawRequest,res)=>idempotent(db,req,res,()=>{
@@ -209,11 +210,24 @@ export function installPilot(app:Express,db:AppDatabase) {
     const b=req.businessId!, id=Number(req.params.id), q=quoteFor(db,b,id);
     if (!q) return {status:404,body:{error:'Quote not found.'}};
     const error=validateQuote(req.body,true); if (error) return {status:400,body:{error}};
-    const fields:Record<string,string>={name:'name',email:'email',phone:'phone',service:'service',quoteDate:'quote_date',value:'value',consent:'consent',externalId:'external_id',source:'source',notes:'notes'};
-    for (const [key,column] of Object.entries(fields)) if (key in req.body) {
-      const val=key==='consent'?Number(req.body[key]):key==='email'?normalizeEmail(req.body[key]):req.body[key];
-      db.prepare('UPDATE quotes SET ' + column + '=?,updated_at=? WHERE business_id=? AND id=?').run(val,iso(),b,id);
-    }
+    const v=req.body;
+    const email='email' in v?normalizeEmail(v.email):q.email;
+    const phone='phone' in v?normalizePhone(v.phone):q.phone;
+    const service='service' in v?v.service.trim():q.service;
+    const quoteDate=v.quoteDate ?? q.quote_date;
+    const consent='consent' in v?v.consent:email===q.email && phone===q.phone && Boolean(q.consent);
+    if (!email && !phone) return {status:400,body:{error:'An email or phone number is required.'}};
+    if (consent && !email) return {status:400,body:{error:'Email consent requires a valid email address.'}};
+    const dedup=buildDedupKey(email,phone,quoteDate,service);
+    const lead=db.prepare('SELECT 1 FROM pilot_leads WHERE business_id=? AND quote_id=?').get(b,id);
+    const nextKey=lead?q.dedup_key:dedup; // preserve intake identity after conversion
+    const duplicate=findDuplicateQuote(db,b,email,phone,quoteDate,service,id) ||
+      db.prepare('SELECT id FROM quotes WHERE business_id=? AND dedup_key=? AND id<>?').get(b,nextKey,id);
+    if (duplicate) return {status:409,body:{error:'Quote already exists.',id:duplicate.id}};
+    db.prepare(`UPDATE quotes SET name=?,email=?,phone=?,service=?,quote_date=?,value=?,consent=?,
+      external_id=?,source=?,notes=?,dedup_key=?,updated_at=? WHERE business_id=? AND id=?`)
+      .run(v.name?.trim() ?? q.name,email,phone,service,quoteDate,v.value ?? q.value,Number(consent),
+        v.externalId ?? q.external_id,v.source ?? q.source,v.notes ?? q.notes,nextKey,iso(),b,id);
     if ('hot' in req.body) {
       const previous=db.prepare('SELECT hot FROM pilot_quote_flags WHERE business_id=? AND quote_id=?').get(b,id) as any;
       db.prepare('INSERT INTO pilot_quote_flags(business_id,quote_id,hot) VALUES (?,?,?) ON CONFLICT(business_id,quote_id) DO UPDATE SET hot=excluded.hot').run(b,id,req.body.hot?1:0);
@@ -229,7 +243,7 @@ export function installPilot(app:Express,db:AppDatabase) {
     if (q.status!==req.body.status) {
       db.prepare('UPDATE quotes SET status=?,updated_at=? WHERE business_id=? AND id=?').run(req.body.status,iso(),b,id);
       logQuoteEvent(db,b,id,'status_changed','Quote marked ' + req.body.status,iso());
-      if (req.body.status==='won') emitPilotEvent(db,b,'won',{quoteId:id});
+      if (req.body.status==='won') { emitPilotEvent(db,b,'won',{quoteId:id}); fireQuoteWorkflow(db,b,id,'quote_won'); }
     }
     return {status:200,body:{id,status:req.body.status}};
   }));
@@ -270,12 +284,16 @@ export function installPilot(app:Express,db:AppDatabase) {
       res.set('Content-Disposition','attachment; filename="enquiries-'+period+'.csv"');
       return res.type('text/csv').send(leadReportCsv(report));
     }
+    if (req.query.format==='summary-csv') {
+      res.set('Content-Disposition','attachment; filename="recovery-summary-'+period+'.csv"');
+      return res.type('text/csv').send(leadSummaryCsv(report));
+    }
     return res.json(report);
   });
   const workspaceLeadWrite=(res:Response,operation:()=>{status:number;body:unknown})=>{
     db.exec('BEGIN IMMEDIATE');
     try { const r=operation(); db.exec(r.status>=400?'ROLLBACK':'COMMIT'); return res.status(r.status).json(r.body); }
-    catch(e) { db.exec('ROLLBACK'); console.error('[lead workspace]',e instanceof Error?e.message:'write failed'); return fail(res,500,'Enquiry could not be saved.'); }
+    catch(e) { db.exec('ROLLBACK'); console.error('[lead workspace] write failed'); return fail(res,500,'Enquiry could not be saved.'); }
   };
   app.post('/api/pilot/businesses/:id/leads',(req,res)=>{
     const b=Number(req.params.id); if (!validId(req.params.id) || !businessExists(db,b)) return fail(res,404,'Business not found.');
@@ -299,30 +317,14 @@ export function installPilot(app:Express,db:AppDatabase) {
     const body=typeof req.body?.body==='string'?req.body.body.trim():'';
     if (!subject || subject.length>200 || !body || body.length>5000) return fail(res,400,'A draft subject (max 200 chars) and body (max 5,000 chars) are required.');
     return workspaceLeadWrite(res,()=>{
-      const row=db.prepare('SELECT id,email,consent,status,service FROM quotes WHERE business_id=? AND id=?').get(b,leadId) as {id:number;email:string|null;consent:number;status:string;service:string}|undefined;
-      if (!row) return {status:404,body:{error:'Enquiry not found.'}};
-      if (row.status!=='open') return {status:400,body:{error:'Only open enquiries can queue a reply draft.'}};
-      if (!row.email || !isValidEmail(row.email)) return {status:400,body:{error:'Add a valid email address and save the enquiry first.'}};
-      if (!row.consent) return {status:400,body:{error:'Record email follow-up consent and save the enquiry first.'}};
-      if (isPersonSuppressed(db,b,row.email,null)) return {status:400,body:{error:'This email address is opted out or suppressed.'}};
-      const settings=db.prepare('SELECT live FROM pilot_settings WHERE business_id=?').get(b) as {live:number}|undefined;
-      const isLive=Boolean(settings?.live && liveReady());
-      const state=isLive?'awaiting_approval':'simulated';
-      const payloadJson=JSON.stringify({to:row.email,subject,body});
-      const dup=db.prepare("SELECT id FROM pilot_deliveries WHERE business_id=? AND quote_id=? AND step>=100 AND state IN ('simulated','awaiting_approval','approved','queued','retry') AND payload=?").get(b,leadId,payloadJson);
-      if (dup) return {status:409,body:{error:'This draft is already queued in Approvals.'}};
-      const maxRow=db.prepare('SELECT COALESCE(MAX(step),99) AS m FROM pilot_deliveries WHERE business_id=? AND quote_id=?').get(b,leadId) as {m:number};
-      const step=Math.max(100,Number(maxRow?.m||99)+1);
-      const now=iso();
-      const ins=db.prepare('INSERT INTO pilot_deliveries(business_id,quote_id,step,state,token,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)')
-        .run(b,leadId,step,state,randomToken(),payloadJson,now,now);
-      logQuoteEvent(db,b,leadId,'queued_draft',isLive?'AI reply draft queued in Approvals for review':'AI reply draft queued as test preview in Approvals',now);
-      return {status:201,body:{id:Number(ins.lastInsertRowid),state,step}};
+      if (!db.prepare('SELECT 1 FROM pilot_leads WHERE business_id=? AND quote_id=?').get(b,leadId))
+        return {status:404,body:{error:'Enquiry not found.'}};
+      return queuePilotDraft(db,b,leadId,subject,body);
     });
   });
   app.post('/api/pilot/businesses/:id/leads/:leadId/:action',(req,res)=>{
-    const b=Number(req.params.id); if (!validId(req.params.id) || !validId(req.params.leadId) || !businessExists(db,b) || (typeof req.params.action!=='string' || !['reply','opt-out','note'].includes(req.params.action))) return fail(res,404,'Enquiry action not found.');
-    return workspaceLeadWrite(res,()=>leadAction(db,b,Number(req.params.leadId),req.params.action as 'reply'|'opt-out'|'note',req.body));
+    const b=Number(req.params.id); if (!validId(req.params.id) || !validId(req.params.leadId) || !businessExists(db,b) || (typeof req.params.action!=='string' || !['reply','opt-out','note','manual-callback'].includes(req.params.action))) return fail(res,404,'Enquiry action not found.');
+    return workspaceLeadWrite(res,()=>leadAction(db,b,Number(req.params.leadId),req.params.action as LeadAction,req.body));
   });
   app.get('/api/pilot/businesses/:id',(req,res)=>{
     const id=Number(req.params.id); if (!validId(req.params.id) || !businessExists(db,id)) return fail(res,404,'Business not found.');
@@ -486,6 +488,12 @@ export function installPilot(app:Express,db:AppDatabase) {
   });
   app.post('/api/pilot/businesses/:id/zapier/call',async (req,res)=>{
     const b=Number(req.params.id); if (!validId(req.params.id) || !businessExists(db,b)) return fail(res,404,'Business not found.');
+    const live=db.prepare('SELECT live FROM pilot_settings WHERE business_id=?').get(b) as any;
+    const allowed=(process.env.LEDGER_ZAPIER_ALLOWED_TOOLS || '').split(',').map(x=>x.trim()).filter(Boolean);
+    if (!liveReady() || !live?.live) return fail(res,403,'External tool execution is disabled in test mode.');
+    if (!allowed.includes(String(req.body?.name || ''))) return fail(res,403,'This external tool is not approved by the administrator.');
+    if (req.body?.confirmExternalAction!==true) return fail(res,400,'Confirm that this action can change external data and will not send customer follow-ups.');
+    if (!limit(db,'zapier-call:'+b,10,60)) return fail(res,429,'External tool rate limit exceeded.');
     const r=await callZapierMcpTool(db,b,req.body?.name,req.body?.arguments || {}); return res.status(r.status).json(r.body);
   });
 }

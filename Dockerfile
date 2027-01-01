@@ -13,7 +13,7 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/package.json ./package.json
 COPY n8n/pilot ./n8n/pilot
-COPY scripts/backup.mjs scripts/restore.mjs ./scripts/
+COPY scripts/backup.mjs scripts/restore.mjs scripts/backup-crypto.mjs ./scripts/
 RUN mkdir -p /app/data /backups && chown node:node /app/data /backups && chmod 700 /app/data /backups
 USER node
 EXPOSE 3000

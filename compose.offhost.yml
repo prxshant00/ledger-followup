@@ -1,0 +1,12 @@
+# Optional encrypted backup destination: a mounted remote filesystem, not another local disk.
+# Use with compose.pilot.yml. Provision and mount the destination before starting.
+services:
+  backup:
+    environment:
+      LEDGER_OFFHOST_BACKUP_DIR: /offhost
+    volumes:
+      - type: bind
+        source: ${LEDGER_OFFHOST_HOST_DIR:?Mount the remote backup filesystem and set LEDGER_OFFHOST_HOST_DIR}
+        target: /offhost
+        bind:
+          create_host_path: false

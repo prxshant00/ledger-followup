@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { openDatabase } from '../src/server/db.js';
 import { createApp } from '../src/server/app.js';
-import { runPilotScheduler, flushPilotNotices } from '../src/server/pilot-core.js';
+import { runPilotScheduler, flushPilotNotices, initPilot } from '../src/server/pilot-core.js';
 import { suggestEnquiry } from '../src/server/pilot-ai.js';
 
 process.env.LEDGER_ADMIN_PASSWORD='test-admin-password-123';
@@ -156,4 +156,84 @@ test('optional AI is scoped, requires configuration and never sends email',async
     if(priorModel===undefined) delete process.env.OPENAI_MODEL;else process.env.OPENAI_MODEL=priorModel;
     await f.close();
   }
+});
+
+test('manual callbacks are scoped, duplicate-safe, independent from email scheduling and reported accurately',async()=>{
+  const f=await fixture();
+  try {
+    const base='/api/pilot/businesses/'+f.a, other='/api/pilot/businesses/'+f.b;
+    const created=await f.request(base+'/leads','POST',{...lead,externalId:'callback-test'});
+    assert.equal(created.status,201);
+    let row=await created.json() as any;
+    const url=base+'/leads/'+row.id+'/manual-callback';
+    const expected=()=>({expectedUpdatedAt:row.updatedAt,expectedCallbackRevision:row.callbackRevision});
+    const future=new Date(Date.now()+86400000).toISOString();
+    const record=(outcome:string,nextReviewAt:string|null,note='')=>({outcome,nextReviewAt,note,...expected()});
+    assert.equal((await f.request(other+'/leads/'+row.id+'/manual-callback','POST',record('planned',future))).status,404);
+    assert.equal((await f.request(url,'POST',record('planned',null))).status,400);
+    assert.equal((await f.request(url,'POST',record('no_answer','2020-01-01T00:00:00Z'))).status,400);
+    assert.equal((await f.request(url,'POST',record('__proto__',null))).status,400);
+    const planned=record('planned',future,'Private callback note');
+    const plannedResponse=await f.request(url,'POST',planned);
+    assert.equal(plannedResponse.status,200);row=await plannedResponse.json();
+    assert.equal(row.callbackDueAt,future);
+    assert.equal(row.dueAt,new Date(lead.dueAt).toISOString(),'manual reminder is not email due date');
+    assert.equal((await f.request(url,'POST',planned)).status,409,'stale replay must not record another event');
+    const noAnswer=await f.request(url,'POST',record('no_answer',future));
+    assert.equal(noAnswer.status,200);row=await noAnswer.json();
+    const voicemail=await f.request(url,'POST',record('voicemail',future));
+    assert.equal(voicemail.status,200);row=await voicemail.json();
+    // Due count is independent from email due, and union counts are unique.
+    f.db.prepare('UPDATE pilot_leads SET callback_due_at=? WHERE quote_id=?').run('2020-01-01T00:00:00Z',row.id);
+    let report=await (await f.request(base+'/lead-report?period=week')).json() as any;
+    assert.deepEqual(report.callbacks,{due:1,reached:0,voicemail:1,noAnswer:1});
+    assert.equal(report.revenue.actionableLeadCount,1);
+    // Queue an email draft, then mark manual contact: unstarted drafts stop.
+    await f.request(base+'/live','POST',{live:true});
+    await runPilotScheduler(f.db,f.a,async()=>{throw Error('unexpected send')});
+    assert.equal(f.db.prepare("SELECT count(*) n FROM pilot_deliveries WHERE quote_id=? AND state='awaiting_approval'").get(row.id)?.n,1);
+    const reached=await f.request(url,'POST',record('reached',null,'Private call result'));
+    assert.equal(reached.status,200);row=await reached.json();
+    assert.equal(row.stage,'contacted');assert.equal(row.dueAt,null);assert.equal(row.callbackDueAt,null);assert.equal(row.consent,true);
+    assert.equal(f.db.prepare("SELECT count(*) n FROM pilot_deliveries WHERE quote_id=? AND state='awaiting_approval'").get(row.id)?.n,0);
+    assert.equal(f.db.prepare('SELECT count(*) n FROM conversation_messages WHERE quote_id=?').get(row.id)?.n,0);
+    await runPilotScheduler(f.db,f.a,async()=>{throw Error('unexpected send')});
+    report=await (await f.request(base+'/lead-report?period=week')).json() as any;
+    assert.deepEqual(report.callbacks,{due:0,reached:1,voicemail:1,noAnswer:1});
+    const timeline=await (await f.request(base+'/leads/'+row.id+'/timeline')).json() as any[];
+    assert.ok(timeline.some(x=>x.type==='manual_callback_reached'&&x.reply==='Private call result'));
+    const csv=await (await f.request(base+'/lead-report?period=week&format=summary-csv')).text();
+    assert.match(csv,/Manual callback records: customer reached/);
+    assert.doesNotMatch(csv,/Private call result|Private callback note/);
+    const crossReport=await (await f.request(other+'/lead-report?period=week')).json() as any;
+    assert.deepEqual(crossReport.callbacks,{due:0,reached:0,voicemail:0,noAnswer:0});
+    const beforePlan=await f.request(url,'POST',record('planned',future));
+    assert.equal(beforePlan.status,200); row=await beforePlan.json();
+    await f.request(base+'/leads/'+row.id+'/opt-out','POST',{});
+    assert.equal((await f.request(url,'POST',record('planned',future))).status,409);
+    const list=await (await f.request(base+'/leads')).json() as any[];
+    row=list.find(l=>l.id===row.id);
+    assert.equal(row.callbackDueAt,null); assert.equal(row.suppressed,true);
+    assert.equal((await f.request(url,'POST',record('planned',future))).status,400);
+    await f.request(base+'/leads/'+row.id,'PATCH',{stage:'lost'});
+    row=(await (await f.request(base+'/leads')).json() as any[]).find(l=>l.id===row.id);
+    assert.equal((await f.request(url,'POST',record('reached',null))).status,409);
+  } finally {await f.close();}
+});
+
+
+test('callback schema upgrade preserves existing enquiries and is safe to reopen',async()=>{
+  const f=await fixture();
+  try {
+    const base='/api/pilot/businesses/'+f.a;
+    const existing=await f.request(base+'/leads','POST',{...lead,externalId:'upgrade-fixture'});
+    assert.equal(existing.status,201);
+    const row=await existing.json() as any;
+    f.db.exec('DROP INDEX idx_lead_callback_due; ALTER TABLE pilot_leads DROP COLUMN callback_due_at; ALTER TABLE pilot_leads DROP COLUMN callback_revision;');
+    initPilot(f.db);
+    initPilot(f.db);
+    const restored=(await (await f.request(base+'/leads')).json() as any[]).find(one=>one.id===row.id);
+    assert.equal(restored.name,row.name);assert.equal(restored.dueAt,row.dueAt);
+    assert.equal(restored.callbackDueAt,null);assert.equal(restored.callbackRevision,0);
+  } finally {await f.close();}
 });

@@ -11,7 +11,7 @@
 .lead-secondary,.lead-icon{background:var(--surface);border:1px solid var(--border);color:var(--foreground)}
 .lead-secondary:hover,.lead-icon:hover{background:var(--card-elevated)}
 .lead-icon{padding:0;width:40px}
-.lead-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.lead-stats{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px}
 .lead-stat,.lead-list{background:var(--card);border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow-card)}
 .lead-stat{padding:20px;display:flex;flex-direction:column;gap:9px}
 .lead-stat span{font-weight:550;color:var(--muted);font-size:13px}
@@ -106,3 +106,23 @@ button.lead-stat:hover,button.lead-stat[aria-pressed=true]{border-color:var(--br
   .lead-report-toggle{gap:12px;text-align:left}
   .lead-list-head h2{font-size:18px}
 }
+
+/* Deterministic qualification details shared by administrator and client views. */
+.lead-qualification-head,.lead-qualification-priority{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.lead-qualification-items{display:grid;gap:6px;list-style:none;padding:0;margin:0}
+.lead-qualification-items li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 10px;border:1px solid var(--border);background:var(--card);border-radius:9px;font-size:13px}
+.lead-qualification-items li>span:last-child{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-weight:600}
+.lead-qualification-complete{color:var(--success)}
+.lead-qualification-missing{color:var(--muted)}
+.lead-qualification-priority{font-size:12px;color:var(--muted)}
+.lead-qualification-priority strong{color:var(--foreground)}
+.lead-qualification-next{display:grid;gap:6px;padding:12px;border-radius:10px;background:var(--card-elevated);font-size:13px;overflow-wrap:anywhere}
+.lead-qualification-next h4{font-weight:650;margin:0}
+.lead-qualification-next p{margin:0}
+.lead-qualification-next ul{list-style:disc;padding-left:20px;margin:0;display:grid;gap:4px}
+.lead-person .lead-qualification-row{color:var(--muted);font-size:11px;white-space:normal;overflow-wrap:anywhere}
+
+.lead-due-stack{flex-direction:column;align-items:flex-start;min-width:0}
+.lead-due-stack>span{display:flex;align-items:center;gap:6px;min-width:0}
+.lead-due-stack svg{flex-shrink:0}
+@media(min-width:701px) and (max-width:1360px){.lead-stats{grid-template-columns:repeat(3,minmax(0,1fr))}}

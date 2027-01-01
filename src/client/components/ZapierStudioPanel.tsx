@@ -89,6 +89,7 @@ export function ZapierStudioPanel({ businessId }: { businessId: number }) {
   };
 
   const runTool = async (name: string) => {
+    if (!window.confirm('This action may change data in an external service. Confirm it is authorised and will not send customer follow-ups or share unapproved information.')) return;
     setBusy(true);
     setError('');
     setToolResult(null);
@@ -103,7 +104,7 @@ export function ZapierStudioPanel({ businessId }: { businessId: number }) {
       const r = await fetch(`${base}/call`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, arguments: parsed }),
+        body: JSON.stringify({ name, arguments: parsed, confirmExternalAction: true }),
       });
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || 'Tool execution failed.');
@@ -141,7 +142,7 @@ export function ZapierStudioPanel({ businessId }: { businessId: number }) {
                 <h2 className="text-base font-semibold">Zapier MCP Connection</h2>
               </div>
               <p className="mt-1 text-xs text-[var(--muted)]">
-                Connect this client&apos;s Zapier MCP server URL (encrypted at rest) to discover and run live Zapier actions right inside Ledger.
+                Connect this client&apos;s Zapier MCP server URL (encrypted at rest) to discover tools. Execution requires an allowlisted non-customer-messaging action, live mode and explicit confirmation.
               </p>
             </div>
             <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${config?.mcpEnabled ? 'bg-[var(--success-soft)] text-[var(--success)]' : 'bg-[var(--card-elevated)] text-[var(--muted)]'}`}>

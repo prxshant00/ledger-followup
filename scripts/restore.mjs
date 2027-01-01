@@ -2,6 +2,7 @@ import { DatabaseSync, backup } from 'node:sqlite';
 import { existsSync, linkSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { backupKey, decryptSnapshot } from './backup-crypto.mjs';
 
 process.umask(0o077);
 const [, , source, target] = process.argv;
@@ -10,8 +11,11 @@ const suffixes = ['', '-wal', '-shm', '-journal'];
 if (suffixes.some(s => existsSync(target + s))) throw new Error('Choose a new database path.');
 const temp = path.join(path.dirname(target), '.' + randomUUID() + '.partial');
 try {
-  const original = new DatabaseSync(source, { readOnly: true });
-  try { await backup(original, temp); } finally { original.close(); }
+  if (source.endsWith('.enc')) await decryptSnapshot(source, temp, backupKey());
+  else {
+    const original = new DatabaseSync(source, { readOnly: true });
+    try { await backup(original, temp); } finally { original.close(); }
+  }
   const db = new DatabaseSync(temp);
   try {
     db.exec('PRAGMA journal_mode=DELETE; BEGIN IMMEDIATE');

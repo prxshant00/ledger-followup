@@ -12,6 +12,7 @@ const password = 'client-test-password';
 process.env.LEDGER_ADMIN_PASSWORD = 'test-admin-password';
 process.env.LEDGER_PUBLIC_URL = origin;
 process.env.LEDGER_ALLOW_LIVE = '0';
+process.env.LEDGER_MASTER_KEY = Buffer.alloc(32, 7).toString('base64');
 
 async function fixture(t: TestContext) {
   const db = openDatabase(':memory:');
@@ -337,4 +338,77 @@ test('old draft retries expire and repeated manual messages respect the minimum 
   f.db.prepare("UPDATE pilot_deliveries SET state='sending' WHERE step=102").run();
   initPilot(f.db);
   assert.equal(f.db.prepare('SELECT state FROM pilot_deliveries WHERE step=102').get()?.state, 'failed');
+});
+
+
+test('five independent client accounts stay scoped across two businesses and reset only revokes one account', async (t) => {
+  const f = await fixture(t);
+  const clients = [];
+  for (let i = 0; i < 5; i++) {
+    const address = 'member-' + i + '@example.test';
+    const base = i % 2 ? f.other : f.base;
+    const other = i % 2 ? f.base : f.other;
+    const businessId = i % 2 ? f.b : f.a;
+    const invitation = await f.request(base + '/members', f.admin, 'POST', { email: address });
+    assert.equal(invitation.status, 201);
+    const { id, token } = (await invitation.json()) as { id: number; token: string };
+    const cookie = cookieOf(await f.request('/api/client/activate', '', 'POST', {
+      email: address, password: 'synthetic-client-password-' + i, token,
+    }));
+    const view = (await (await f.request('/api/pilot/session', cookie)).json()) as any;
+    assert.equal(view.client.businessId, businessId);
+    clients.push({ base, other, id, cookie });
+  }
+  for (const { base, other, cookie } of clients) {
+    assert.equal((await f.request(base + '/leads', cookie)).status, 200);
+    assert.equal((await f.request(other + '/leads', cookie)).status, 403);
+    assert.equal((await f.request(base + '/members', cookie)).status, 403);
+    assert.equal((await f.request(base + '/approvals/1', cookie, 'POST', { approve: true })).status, 403);
+    assert.equal((await f.request(base + '/live', cookie, 'POST', { live: true })).status, 403);
+  }
+  const [revoked, ...remaining] = clients;
+  assert.equal((await f.request(revoked.base + '/members/' + revoked.id + '/reset', f.admin, 'POST', {})).status, 200);
+  assert.equal((await f.request(revoked.base + '/leads', revoked.cookie)).status, 401);
+  for (const { base, cookie } of remaining) {
+    assert.equal((await f.request(base + '/leads', cookie)).status, 200);
+  }
+});
+
+test('administrator password rotation rejects the old password and its existing sessions without revoking client access', async (t) => {
+  const f = await fixture(t);
+  const oldPassword = process.env.LEDGER_ADMIN_PASSWORD!;
+  t.after(() => { process.env.LEDGER_ADMIN_PASSWORD = oldPassword; });
+  const client = cookieOf(await f.activate((await f.invite()).token));
+  const rotatedPassword = 'new-synthetic-administrator-password';
+  process.env.LEDGER_ADMIN_PASSWORD = rotatedPassword;
+  assert.equal((await f.request('/api/businesses', f.admin)).status, 401);
+  assert.equal((await f.request('/api/pilot/login', '', 'POST', { password: oldPassword })).status, 401);
+  assert.equal((await f.request(f.base + '/leads', client)).status, 200);
+  const fresh = cookieOf(await f.request('/api/pilot/login', '', 'POST', { password: rotatedPassword }));
+  assert.equal((await f.request('/api/businesses', fresh)).status, 200);
+
+  // An unchanged credential survives app restart, but a different one
+  // permanently revokes sessions even when an older password is reused.
+  createApp(f.db, { pilot: true });
+  assert.equal((await f.request('/api/businesses', fresh)).status, 200);
+  process.env.LEDGER_ADMIN_PASSWORD = oldPassword;
+  createApp(f.db, { pilot: true });
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM pilot_sessions').get()?.n, 0);
+  assert.equal((await f.request('/api/businesses', f.admin)).status, 401);
+  assert.equal((await f.request('/api/businesses', fresh)).status, 401);
+  assert.equal((await f.request(f.base + '/leads', client)).status, 200);
+  const newest = cookieOf(await f.request('/api/pilot/login', '', 'POST', { password: oldPassword }));
+  assert.equal((await f.request('/api/businesses', newest)).status, 200);
+  assert.equal((await f.request('/api/pilot/logout', newest, 'POST', {})).status, 200);
+  assert.equal((await f.request('/api/businesses', newest)).status, 401);
+});
+
+test('credential tracking migration revokes old administrator sessions but retains client sessions', async (t) => {
+  const f = await fixture(t);
+  const client = cookieOf(await f.activate((await f.invite()).token));
+  f.db.exec('DROP TABLE pilot_admin_credential');
+  createApp(f.db, { pilot: true });
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM pilot_sessions').get()?.n, 0);
+  assert.equal((await f.request('/api/businesses', f.admin)).status, 401);
+  assert.equal((await f.request(f.base + '/leads', client)).status, 200);
 });
