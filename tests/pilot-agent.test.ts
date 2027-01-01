@@ -49,3 +49,18 @@ test('automation agent builds client-scoped workflow, runs dry-run, and emits si
     db.close();
   }
 });
+
+test('negated workflow commands stay read-only and chat shows the latest 80 entries', () => {
+  const {db,bizA}=fixture();
+  try {
+    const result=runAutomationAgent(db,bizA,"Do not create a workflow and never run a dry run.");
+    assert.equal(result.status,200);
+    assert.equal(listVisualWorkflows(db,bizA).workflows.length,0);
+    assert.ok(!(result.body as any).tools.some((t:any)=>['create_workflow','run_workflow_dry_run','emit_event'].includes(t.tool)));
+    for(let i=0;i<42;i++) runAutomationAgent(db,bizA,'Show status '+i);
+    const messages=listAgentMessages(db,bizA);
+    assert.equal(messages.length,80);
+    assert.equal(messages.at(-2)?.content,'Show status 41');
+    assert.ok(messages[0].id<messages.at(-1)!.id);
+  } finally {db.close();}
+});

@@ -1,6 +1,6 @@
 import type { AppDatabase } from './db.js';
 import { logQuoteEvent } from './db.js';
-import { isValidEmail, normalizeEmail, findDuplicateQuote } from './csv.js';
+import { isValidEmail, normalizeEmail, isValidPhone, normalizePhone, findDuplicateQuote } from './csv.js';
 import { fireQuoteWorkflow } from './pilot-workflows.js';
 import { digest, emitPilotEvent, iso, recordReply, stopContact, pilotNotice } from './pilot-core.js';
 
@@ -28,7 +28,8 @@ function validate(v:any,partial:boolean):string|null {
   if (Object.keys(v).some(k=>!keys.includes(k))) return 'Unknown enquiry field.';
   for (const k of ['name','service','source']) if ((!partial || k in v) && (typeof v[k]!=='string' || !v[k].trim() || v[k].length>200)) return 'Invalid '+k+'.';
   for (const k of ['email','phone','details','location','owner','externalId']) if (k in v && (typeof v[k]!=='string' || v[k].length>(k==='details'?10000:254))) return 'Invalid '+k+'.';
-  if (v.email && !isValidEmail(v.email.trim())) return 'Invalid email.';
+  if (v.email?.trim() && !isValidEmail(v.email.trim())) return 'Invalid email.';
+  if (v.phone?.trim() && (!/^[+\d\s().-]+$/.test(v.phone.trim()) || !isValidPhone(v.phone))) return 'Invalid phone.';
   if (!partial && !v.email?.trim() && !v.phone?.trim()) return 'An email or phone number is required.';
   if ('stage' in v && !stages.includes(v.stage)) return 'Invalid stage.';
   if ('quoteValue' in v && (typeof v.quoteValue!=='number' || !Number.isFinite(v.quoteValue) || v.quoteValue<0 || v.quoteValue>100000000)) return 'Invalid quote value.';
@@ -42,7 +43,9 @@ function cancel(db:AppDatabase,b:number,id:number,reason:string) {
 export function createLead(db:AppDatabase,b:number,v:any):Result {
   const error=validate(v,false); if(error) return bad(error);
   const email=v.email?.trim()?normalizeEmail(v.email):null;
-  const phone=v.phone?.trim() || null;
+  const phone=normalizePhone(v.phone);
+  if (!email && !phone) return bad('An email or phone number is required.');
+  if (v.consent && !email) return bad('Email consent requires a valid email address.');
   const fingerprint=v.externalId?.trim() ? 'external:'+v.externalId.trim() : 'contact:'+JSON.stringify([email,phone?.replace(/\D/g,''),v.service.trim().toLowerCase()]);
   const dedup='lead:'+digest(fingerprint);
   if (db.prepare('SELECT 1 FROM quotes WHERE business_id=? AND dedup_key=?').get(b,dedup)) return bad('This enquiry already exists.',409);
@@ -65,20 +68,23 @@ export function updateLead(db:AppDatabase,b:number,id:number,v:any):Result {
   const r=find(db,b,id); if(!r) return bad('Enquiry not found.',404);
   const error=validate(v,true); if(error) return bad(error);
   if (r.converted && v.stage && !['quoted','won','lost'].includes(v.stage)) return bad('Converted enquiries must be managed as quotes.');
-  if ('email' in v || 'phone' in v) {
-    if (!(('email' in v ? v.email : r.email)?.trim() || ('phone' in v ? v.phone : r.phone)?.trim())) return bad('An email or phone number is required.');
-  }
+  const email='email' in v?normalizeEmail(v.email):r.email;
+  const phone='phone' in v?normalizePhone(v.phone):r.phone;
+  const contactChanged=email!==r.email || phone!==r.phone;
+  if (!email && !phone) return bad('An email or phone number is required.');
+  if (!('consent' in v) && (contactChanged || (!email && r.consent))) v={...v,consent:false};
+  const consent='consent' in v?v.consent:Boolean(r.consent);
+  if (consent && (!email || !isValidEmail(email))) return bad('Email consent requires a valid email address.');
   if ('externalId' in v) return bad('External ID cannot be changed.');
   if ('quoteValue' in v && v.stage!=='quoted') return bad('Quote value requires the quoted stage.');
   if (v.stage==='quoted' && !r.converted && !('quoteValue' in v)) return bad('Quote value is required when converting an enquiry.');
-  if ('email' in v && normalizeEmail(v.email)!==r.email && !('consent' in v)) v={...v,consent:false};
   if (v.stage==='quoted' && !r.converted && findDuplicateQuote(db,b,
-    'email' in v?normalizeEmail(v.email):r.email,'phone' in v?v.phone:r.phone,iso().slice(0,10),v.service ?? r.service,id))
+    email,phone,iso().slice(0,10),v.service ?? r.service,id))
     return bad('A matching quote already exists.',409);
   const at=iso();
   const fields:Record<string,string>={name:'name',email:'email',phone:'phone',service:'service',source:'source',details:'notes',consent:'consent'};
   for (const [key,col] of Object.entries(fields)) if(key in v) {
-    const value=key==='consent'?Number(v[key]):key==='email'?(v[key].trim()?normalizeEmail(v[key]):null):v[key];
+    const value=key==='consent'?Number(v[key]):key==='email'?email:key==='phone'?phone:v[key];
     db.prepare('UPDATE quotes SET '+col+'=?,updated_at=? WHERE business_id=? AND id=?').run(value,at,b,id);
   }
   const previousStage=['won','lost'].includes(r.status)?r.status:r.stage;
@@ -86,7 +92,7 @@ export function updateLead(db:AppDatabase,b:number,id:number,v:any):Result {
   const converted=!!r.converted || stage==='quoted';
   const due='dueAt' in v ? (v.dueAt ? new Date(v.dueAt).toISOString() : null) : r.due_at;
   const terminal=['won','lost','quoted'].includes(stage);
-  if (('stage' in v && terminal) || 'dueAt' in v || 'email' in v || 'consent' in v || 'name' in v || 'service' in v) {
+  if (('stage' in v && terminal) || 'dueAt' in v || 'email' in v || 'phone' in v || 'consent' in v || 'name' in v || 'service' in v) {
     cancel(db,b,id,'Enquiry updated; review required');
     db.prepare('UPDATE pilot_leads SET revision=revision+1 WHERE business_id=? AND quote_id=?').run(b,id);
   }

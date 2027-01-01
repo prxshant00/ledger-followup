@@ -198,6 +198,7 @@ export function validateWorkflowGraph(nodes: unknown, edges: unknown): string | 
 
   const ids = new Set<string>();
   let triggers = 0;
+  const triggerTypes = new Set<string>();
   for (const raw of nodes) {
     if (!raw || typeof raw !== 'object') return 'Invalid node entry.';
     const n = raw as any;
@@ -205,7 +206,11 @@ export function validateWorkflowGraph(nodes: unknown, edges: unknown): string | 
     if (ids.has(n.id)) return `Duplicate node ID: ${n.id}.`;
     ids.add(n.id);
     if (!VALID_TYPES.has(n.type)) return `Unsupported node type: ${String(n.type)}.`;
-    if (TRIGGER_TYPES.has(n.type)) triggers++;
+    if (TRIGGER_TYPES.has(n.type)) {
+      if (triggerTypes.has(n.type)) return `Duplicate trigger type: ${n.type}.`;
+      triggerTypes.add(n.type);
+      triggers++;
+    }
     if (typeof n.label !== 'string' || !n.label.trim() || n.label.length > 80) return 'Invalid node label.';
     if (typeof n.x !== 'number' || typeof n.y !== 'number' || !Number.isFinite(n.x) || !Number.isFinite(n.y)) {
       return 'Invalid node position.';
@@ -313,7 +318,8 @@ export function executeVisualWorkflow(
   businessId: number,
   workflowId: number,
   samplePayload: Record<string, any>,
-  mode: 'dry_run' | 'live' = 'dry_run'
+  mode: 'dry_run' | 'live' = 'dry_run',
+  actualTrigger?: 'lead_created' | 'quote_created' | 'reply_received' | 'quote_won' | 'follow_up_due'
 ): { status: number; body: WorkflowRunResult | { error: string } } {
   initVisualWorkflows(db);
   const row = db
@@ -322,8 +328,12 @@ export function executeVisualWorkflow(
   if (!row) return { status: 404, body: { error: 'Workflow not found.' } };
 
   const wf = mapWorkflow(row);
-  const trigger = wf.nodes.find((n) => TRIGGER_TYPES.has(n.type));
-  if (!trigger) return { status: 400, body: { error: 'Workflow has no trigger node.' } };
+  // A stored graph can have distinct trigger entry points. Real events must
+  // enter the matching trigger, not the first node in the stored graph.
+  const candidates = wf.nodes.filter((n) => TRIGGER_TYPES.has(n.type) && (!actualTrigger || n.type === actualTrigger));
+  const trigger = candidates[0];
+  if (!trigger || (mode==='live' && (!actualTrigger || candidates.length!==1)))
+    return { status: 400, body: { error: 'Workflow has no unique matching trigger node.' } };
 
   const nodeById = new Map(wf.nodes.map((n) => [n.id, n]));
   const outgoing = new Map<string, WorkflowEdge[]>();
@@ -366,6 +376,8 @@ export function executeVisualWorkflow(
     if (!node) continue;
 
     if (TRIGGER_TYPES.has(node.type)) {
+      // Do not cross into an unrelated trigger's branch via a graph edge.
+      if (node.id!==trigger.id) continue;
       steps.push({
         nodeId: node.id,
         nodeType: node.type,
@@ -513,7 +525,7 @@ export function triggerVisualWorkflowsForEvent(
     try {
       const nodes = JSON.parse(row.nodes_json) as WorkflowNode[];
       if (!nodes.some((n) => n.type === triggerType)) continue;
-      const run = executeVisualWorkflow(db, businessId, row.id, payload, 'live');
+      const run = executeVisualWorkflow(db, businessId, row.id, payload, 'live', triggerType);
       if (run.status === 200) results.push(run.body as WorkflowRunResult);
     } catch {
       // Never block intake if a single workflow fails

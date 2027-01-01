@@ -7,6 +7,7 @@ services:
       NODE_ENV: production
       PORT: "3000"
       LEDGER_TRUST_PROXY: "1"
+      LEDGER_BACKUP_KEY: "" # Only the backup process needs this key.
       LEDGER_HOST: ${LEDGER_HOST:?Set LEDGER_HOST in the compose environment}
       LEDGER_DB_PATH: /app/data/followup.db
     volumes:
@@ -45,13 +46,16 @@ services:
     healthcheck:
       test: ["CMD", "node", "scripts/backup.mjs", "--health"]
       interval: 5m
-      timeout: 10s
+      timeout: 60s
       retries: 2
       start_period: 2m
     command: ["node","scripts/backup.mjs","--loop"]
+    tmpfs:
+      - /tmp
     environment:
       LEDGER_DB_PATH: /app/data/followup.db
       LEDGER_BACKUP_DIR: /backups
+      LEDGER_BACKUP_KEY: ${LEDGER_BACKUP_KEY:?Set a separate random backup key}
     volumes:
       - ledger-data:/app/data
       - ledger-backups:/backups

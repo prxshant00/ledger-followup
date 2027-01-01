@@ -2,7 +2,6 @@
 # Use with compose.pilot.yml. Provision and mount the destination before starting.
 services:
   backup:
-    env_file: .env.backup.local
     environment:
       LEDGER_OFFHOST_BACKUP_DIR: /offhost
     volumes:

@@ -79,7 +79,7 @@ export function getAgentContext(db: AppDatabase, businessId: number) {
 export function listAgentMessages(db: AppDatabase, businessId: number): AgentMessage[] {
   initPilotAgent(db);
   const rows = db
-    .prepare('SELECT * FROM pilot_agent_messages WHERE business_id=? ORDER BY id ASC LIMIT 80')
+    .prepare('SELECT * FROM (SELECT * FROM pilot_agent_messages WHERE business_id=? ORDER BY id DESC LIMIT 80) ORDER BY id ASC')
     .all(businessId) as any[];
   return rows.map((r) => ({
     id: r.id,
@@ -121,12 +121,16 @@ export function runAutomationAgent(db: AppDatabase, businessId: number, rawMessa
   saveMessage(db, businessId, 'user', message);
 
   const lower = message.toLowerCase();
+  // Natural-language commands are deliberately conservative: an explicit
+  // negation must not create a draft, run a simulation or emit an event.
+  const denies = (verbs: string) => new RegExp('\\b(?:do not|don\'t|never|not to)\\s+(?:\\w+\\s+){0,2}(?:' + verbs + ')\\b').test(lower);
   const tools: AgentToolTrace[] = [];
   const replies: string[] = [];
   let createdWorkflowId: number | null = null;
 
   // Tool 1: Create a visual workflow connected to Zapier/n8n & client details
-  if (/(build|create|make|set up|setup|generate).*(workflow|automation|flow|agent|bot|zap)/.test(lower)) {
+  if (/(build|create|make|set up|setup|generate).*(workflow|automation|flow|agent|bot|zap)/.test(lower) &&
+      !denies('build|create|make|set up|setup|generate')) {
     const isQuote = /quote/.test(lower);
     const isConsent = /consent|email|follow[- ]?up|approval/.test(lower);
     const isZapOrN8n = /zapier|n8n|webhook|event/.test(lower);
@@ -198,7 +202,8 @@ export function runAutomationAgent(db: AppDatabase, businessId: number, rawMessa
   }
 
   // Tool 2: Run a dry-run simulation on latest (or just-created) workflow
-  if (/(run|test|simulate|dry[- ]?run)/.test(lower) && !/(test event|emit|send event)/.test(lower)) {
+  if (/(run|test|simulate|dry[- ]?run)/.test(lower) && !/(test event|emit|send event)/.test(lower) &&
+      !denies('run|test|simulate|dry[- ]?run')) {
     const wfList = listVisualWorkflows(db, businessId).workflows;
     const targetId = createdWorkflowId ?? wfList[0]?.id;
     if (!targetId) {
@@ -236,7 +241,8 @@ export function runAutomationAgent(db: AppDatabase, businessId: number, rawMessa
   }
 
   // Tool 3: Emit a safe test webhook event to Zapier / n8n
-  if (/(send|emit|trigger|fire).*(event|zapier|n8n|webhook|hot_lead|hot lead|won|reply)/.test(lower)) {
+  if (/(send|emit|trigger|fire).*(event|zapier|n8n|webhook|hot_lead|hot lead|won|reply)/.test(lower) &&
+      !/\b(?:do not|don't|never|not to|no)\b/.test(lower)) {
     const eventType = /won/.test(lower)
       ? 'won'
       : /reply/.test(lower)
@@ -247,17 +253,18 @@ export function runAutomationAgent(db: AppDatabase, businessId: number, rawMessa
     emitPilotEvent(db, businessId, eventType, {
       source: 'automation_agent',
       businessName: ctx.business.name,
-      note: 'Triggered from Automation Agent Chat',
-    });
-    const modeLabel = ctx.connectors.liveMode ? 'queued for live signed delivery' : 'recorded as simulated (test mode)';
+      note: 'Simulated from Automation Agent Chat',
+      simulated: true,
+    }, true);
+    const modeLabel = 'recorded as simulated (no external delivery)';
     tools.push({
       tool: 'emit_event',
       status: 'ok',
       summary: `Event "${eventType}" ${modeLabel}.`,
-      data: { eventType, liveMode: ctx.connectors.liveMode },
+      data: { eventType, liveMode: ctx.connectors.liveMode, simulated: true },
     });
     replies.push(
-      `Triggered signed event **\`${eventType}\`** for **${ctx.business.name}** (${modeLabel}). Check **API & Webhooks → Recent events** to inspect it.`
+      `Simulated signed event **\`${eventType}\`** for **${ctx.business.name}** (${modeLabel}). Check **API & Webhooks → Recent events** to inspect it.`
     );
   }
 

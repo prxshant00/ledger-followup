@@ -7,11 +7,21 @@ import { Writable } from 'node:stream';
 // Versioned AES-256-GCM envelope: magic + 96-bit nonce, ciphertext, 128-bit tag.
 // Backups are authenticated before use. Keep this key separate from the app master key.
 const magic = Buffer.from('LEDGERBK1');
-const nonceLength = 12, tagLength = 16, headerLength = magic.length + nonceLength;
-export function backupKey(raw = process.env.LEDGER_BACKUP_KEY) {
+// Both previously proposed release candidates used the same authenticated envelope
+// with different version markers. Read either; write one canonical version.
+const legacyMagic = Buffer.from('LDGRBK01');
+const nonceLength = 12, tagLength = 16;
+export function readBackupKey(raw = process.env.LEDGER_BACKUP_KEY) {
+  if (!raw) return null;
   const key = Buffer.from(raw || '', 'base64');
   if (key.length !== 32 || key.toString('base64') !== raw)
     throw new Error('LEDGER_BACKUP_KEY must contain 32 random bytes encoded in base64.');
+  return key;
+}
+
+export function backupKey(raw = process.env.LEDGER_BACKUP_KEY) {
+  const key = readBackupKey(raw);
+  if (!key) throw new Error('LEDGER_BACKUP_KEY is required for encrypted backups.');
   return key;
 }
 
@@ -34,21 +44,35 @@ async function decryptedStream(source, key) {
   const file = await open(source, 'r');
   try {
     const { size } = await file.stat();
-    if (size <= headerLength + tagLength) throw new Error('Invalid encrypted backup.');
-    const header = Buffer.alloc(headerLength), tag = Buffer.alloc(tagLength);
-    await file.read(header, 0, header.length, 0);
-    await file.read(tag, 0, tagLength, size - tagLength);
-    if (!header.subarray(0, magic.length).equals(magic)) throw new Error('Unknown backup format.');
-    const decipher = createDecipheriv('aes-256-gcm', key, header.subarray(magic.length));
+    const prefix = Buffer.alloc(magic.length);
+    if ((await file.read(prefix, 0, prefix.length, 0)).bytesRead !== prefix.length) throw new Error('Invalid encrypted backup.');
+    const marker = prefix.equals(magic) ? magic : prefix.subarray(0, legacyMagic.length).equals(legacyMagic) ? legacyMagic : null;
+    if (!marker) throw new Error('Unknown backup format.');
+    const actualHeaderLength = marker.length + nonceLength;
+    if (size <= actualHeaderLength + tagLength) throw new Error('Invalid encrypted backup.');
+    const header = Buffer.alloc(actualHeaderLength), tag = Buffer.alloc(tagLength);
+    if ((await file.read(header, 0, header.length, 0)).bytesRead !== header.length ||
+        (await file.read(tag, 0, tagLength, size - tagLength)).bytesRead !== tagLength)
+      throw new Error('Invalid encrypted backup.');
+    const decipher = createDecipheriv('aes-256-gcm', key, header.subarray(marker.length));
     decipher.setAAD(header);
     decipher.setAuthTag(tag);
-    return { reader: createReadStream(source, { start: headerLength, end: size - tagLength - 1 }), decipher };
+    return { reader: createReadStream(source, { start: actualHeaderLength, end: size - tagLength - 1 }), decipher };
   } finally { await file.close(); }
 }
 
 export async function decryptSnapshot(source, destination, key) {
   const { reader, decipher } = await decryptedStream(source, key);
   await pipeline(reader, decipher, createWriteStream(destination, { flags: 'wx', mode: 0o600 }));
+}
+
+// Verify an existing archive without writing plaintext anywhere. GCM authentication
+// succeeds only once the entire ciphertext has been read and the tag is checked.
+export async function authenticateEncryptedSnapshot(source, key) {
+  const { reader, decipher } = await decryptedStream(source, key);
+  await pipeline(reader, decipher, new Writable({
+    write(_chunk, _encoding, callback) { callback(); }
+  }));
 }
 
 // Read the encrypted copy back from the destination to verify integrity before publication.

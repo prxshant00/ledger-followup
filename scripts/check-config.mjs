@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { readBackupKey } from './backup-crypto.mjs';
 
 const envPath = path.resolve('.env.pilot.local');
 if (fs.existsSync(envPath)) {
@@ -27,6 +28,13 @@ const masterBytes = masterKey ? Buffer.from(masterKey, 'base64').length : 0;
 if (masterBytes === 32) add('Core', 'LEDGER_MASTER_KEY', 'OK', 'Valid 32-byte base64 key');
 else if (masterKey) add('Core', 'LEDGER_MASTER_KEY', 'FAIL', `Decoded to ${masterBytes} bytes (expected 32)`);
 else add('Core', 'LEDGER_MASTER_KEY', 'MISSING', 'Run: npm run pilot:setup');
+
+try {
+  const backupKey = readBackupKey();
+  const reused = backupKey && masterBytes === 32 && backupKey.equals(Buffer.from(masterKey,'base64'));
+  add('Recovery', 'LEDGER_BACKUP_KEY', reused ? 'FAIL' : backupKey ? 'OK' : 'MISSING',
+    reused ? 'Must differ from LEDGER_MASTER_KEY' : backupKey ? 'Configured (hidden)' : 'Required for encrypted pilot backups; generate an independent 32-byte base64 key');
+} catch { add('Recovery', 'LEDGER_BACKUP_KEY', 'FAIL', 'Must be a 32-byte random key in base64'); }
 
 const allowLive = process.env.LEDGER_ALLOW_LIVE === '1';
 add('Core', 'LEDGER_ALLOW_LIVE', allowLive ? 'OK' : 'WARN', allowLive ? 'Live delivery ENABLED (1)' : 'Test mode (0) — safe default');

@@ -8,19 +8,21 @@ This change is a **pilot hardening candidate**, not a certification of productio
 
 ## Changes in this release candidate
 
+- Administrator credential rotation permanently revokes stale administrator sessions, including after credential reuse. Existing admin sessions will need one new sign-in on upgrade; client sessions remain independent. Synthetic multi-account tests exercised isolation and independent revocation.
+- Quote editor saves only changed fields, validates a revision token, and rejects stale concurrent edits instead of reopening a replied quote or re-enabling consent. Lead edits clear permission when either contact field changes and require a valid email for permission.
 - Manual and API quotes use validated contact fields and normalized duplicate checks, including converted enquiries. Email permission no longer silently carries over to a changed address if permission is omitted; the quote editor resets permission when editing an email, and new quotes default to no permission. Permission changes are logged and old pending approvals are blocked on a recorded reply. Existing records need an operator review of historic permissions and duplicates; stale keys are rejected safely rather than overwriting a mismatched contact.
 - Quote CSV downloads neutralize spreadsheet formula cells. API idempotency replays return 410 if the associated record has been deleted or the full cached response is over 30 days old. An operation identity/hash remains until the business is deleted so an old retry cannot reapply an operation. Integration clients must not retry 410 with a new key automatically.
 - A provider delivery callback that arrives while the sending record is still unresolved asks for a retry. Reply matching uses the historical delivery recipient; suppression follows the actual reply address. Do not re-send after an in-flight ambiguous failure if consent, recipient, status or pause/live controls changed. SMTP errors are kept generic; inspect the relay securely.
-- The visual workflow engine receives database-backed events from enquiry intake, quote creation/conversion, replies, won transitions and due work. Due event identities are recorded to avoid repeating on each scheduler tick. Queue for Approval creates a real draft only for an eligible open record (or references an existing pending draft), never dispatches directly. Dry runs do not create customer messages. AI, appointment, invoice and review-request nodes are explicitly **internal review tasks**, not integrations that generate or schedule actual additional emails. The model feature remains optional and individually confirmed. Do not configure an external sending workflow.
+- Automation-agent test events stay simulated, including with live configuration; explicit negations do not run or create drafts. Multi-trigger workflows start at the matching event. The visual workflow engine receives database-backed events from enquiry intake, quote creation/conversion, replies, won transitions and due work. Due event identities are recorded to avoid repeating on each scheduler tick. Queue for Approval creates a real draft only for an eligible open record (or references an existing pending draft), never dispatches directly. Dry runs do not create customer messages. AI, appointment, invoice and review-request nodes are explicitly **internal review tasks**, not integrations that generate or schedule actual additional emails. The model feature remains optional and individually confirmed. Do not configure an external sending workflow.
 - The Zapier direct execution route requires both live switches, an exact operator-approved allowlist and explicit confirmation; default configuration disables execution. The signed n8n/Zapier event and business intake API remain unchanged. Allow only actions that cannot send customer follow-ups; Ledger cannot verify all behaviour of remote tools. Listing tools can contact the configured Zapier server but cannot run a tool.
 - Mobile quote cards expose edit, status, history and messaging controls without horizontal scrolling; the desktop table remains. Forms default to opt-in rather than prechecking consent. Added error feedback and destructive-action confirmation. Browser tests exercise administrator login, enquiry capture, conversion and quote creation at 1280px and 390px.
-- Optional authenticated encrypted off-host backup replication with a separate key, read-back verification, health checks and encrypted restore. Local backup continues even when the remote copy fails; the loop retries the remote copy every five minutes.
+- Authenticated encrypted local backups and optional encrypted off-host backup replication with a separate key, read-back verification, health checks and encrypted restore. Local backup continues even when the remote copy fails; the loop retries the remote copy every five minutes. Health checks authenticate the latest available archive and reject corrupt, stale, wrong-key or aliased destinations, rather than trusting age alone.
 
 ## Verified audit results
 
 - Main: exact reconstructed tree hash matched GitHub; lint/build pass, all 47 tests pass using the direct Node test runner (the original tsx launcher hit an executor IPC restriction).
 - Release: exact ZIP tree matched GitHub; 61 tests, lint/build, production smoke and signed integration self-test pass locally. Its [baseline GitHub CI run](https://github.com/prxshant00/ledger-followup/actions/runs/53151523159) reports success for both verify and Docker container jobs.
-- Candidate: 69 unit/integration/API tests have passed along with the build, TypeScript checks, encrypted recovery smoke and dependency audit. The expanded desktop/mobile tests need the CI-installed browser; the local executor could not download it. Docker is not installed locally. Candidate CI results are authoritative for these two checks.
+- Integrated candidate: 81/81 unit/integration/API tests and 4/4 real Chromium desktop/mobile browser tests passed. TypeScript lint, production build, encrypted recovery smoke, simulated signed Zapier integration self-test, local restart/restore smoke and temporary pilot setup checks passed. npm audit reported 0 known advisories on 1 January 2027. The browser run used a locally provisioned Chromium binary. Docker is not installed locally; the integrated candidate requires a fresh GitHub Actions container run before deployment.
 
 ## Verify in a clean checkout
 
@@ -51,7 +53,7 @@ The smoke script uses a disposable open SQLite database, an isolated production 
 ### Encrypted off-host backup
 
 - Provision an independent remote filesystem or a storage gateway with an encrypted connection and restricted service identity. Ensure the remote mount persists over reboot, is writable by the container's non-root user, and **fails closed rather than silently falling back to the local directory**. Configure and test the host's mount and monitor connectivity. A second directory on the same host does not qualify.
-- Copy `.env.backup.example` to `.env.backup.local`, set mode 0600, generate the **separate** `LEDGER_BACKUP_KEY` using `openssl rand -base64 32` and store it privately. Do not commit it.
+- Use the **separate** `LEDGER_BACKUP_KEY` in the protected `.env.pilot.local` (mode 0600). Fresh setups generate one; for existing deployments generate with `openssl rand -base64 32` and securely preserve prior keys. Do not commit it. Compose passes the key only to the backup service.
 - Set `LEDGER_OFFHOST_HOST_DIR` to the verified mounted directory. Check that it is actually remote (for example, using the host's mount inspection), then use the two Compose files:
 
   ```sh
@@ -59,14 +61,14 @@ The smoke script uses a disposable open SQLite database, an isolated production 
   docker compose --env-file .env.pilot.local -f compose.pilot.yml -f compose.offhost.yml up -d --build backup
   ```
 
-- Completed local SQLite snapshots remain mode 0600 and are retained for 14 days. Encrypted copies use a versioned AES-256-GCM envelope, random nonce and authentication tag; the file is read back and compared to the verified local snapshot before publishing. Remote retention/versioning and deletion protection are the host operator's responsibility; use an agreed retention schedule and restrict restore access. Backup health requires a recent local snapshot and, when configured, a recent encrypted copy. Health is not proof of physical remoteness: monitor the actual mount and perform a restore drill.
+- Completed local backups in Compose are encrypted, mode 0600 and retained for 14 days. The versioned AES-256-GCM envelope uses a random nonce and authentication tag; the ciphertext is authenticated against the verified SQLite snapshot before publishing, then copied off-host and read back to verify the bytes. Remote retention/versioning and deletion protection are the host operator's responsibility; use an agreed retention schedule and restrict restore access. Backup health authenticates the latest eligible local snapshot and, when configured, the recent encrypted copy. The container allows 60 seconds for streaming validation. It fails for invalid or aliased destinations. Health is not proof of physical remoteness: monitor the actual mount and perform a restore drill.
 - To restore an encrypted snapshot, stop the application, keep live delivery off, preserve the original DB and master key, provide the backup key securely and run the existing restore command against a **new** target:
 
   ```sh
   node scripts/restore.mjs /path/to/snapshot.db.enc /path/to/recovered.db
   ```
 
-  The original snapshot and target DB are not overwritten. Restore rejects wrong keys and corrupted data, revokes previous sessions and API keys, disables live mode, blocks previously pending deliveries, and disables Zapier MCP. Reconcile provider receipts and suppression/opt-outs received after the snapshot before enabling live mode. Local plaintext backups need encrypted disk storage and controlled access.
+  The original snapshot and target DB are not overwritten. Restore rejects wrong keys and corrupted data, revokes previous sessions and API keys, disables live mode, blocks previously pending deliveries, and disables Zapier MCP. Reconcile provider receipts and suppression/opt-outs received after the snapshot before enabling live mode. Legacy plaintext backups remain restorable but need encrypted disk storage and controlled access.
 
 ### Rollback and incident response
 
@@ -88,7 +90,8 @@ The business and operator must agree controller/processor responsibilities, proc
 - [x] Both baseline trees verified against GitHub; main: 47 direct Node-run tests; release: 61 tests, lint/build/smoke and signature checks.
 - [x] New simulated regression tests and production recovery script; review exact candidate CI/test results in PR.
 - [x] Scope, session, CSRF origin, signature, duplicate, permission, opt-out and retry safeguards reviewed; changes cover identified defects.
-- [ ] Candidate CI green including container build/health and desktop/mobile browser suite. Local browser executable and Docker daemon were unavailable in the audit executor.
+- [x] Integrated desktop/mobile browser suite passed locally.
+- [ ] Exact integrated candidate Docker build and GitHub CI. The Docker runtime was unavailable locally.
 - [ ] Real host, HTTPS/DNS, monitored backups/restore from independent off-host destination, restart and rollback rehearsal.
 - [ ] Verified Resend delivery, reply routing, provider events and unsubscribe using explicitly approved controlled addresses. SMTP fallbacks require manual reply handling.
 - [ ] Client-specific n8n/Zapier trigger/signature/duplicate checks; no external customer sender or previously imported legacy n8n sender.

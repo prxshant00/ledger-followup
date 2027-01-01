@@ -211,7 +211,7 @@ export function installPilot(app:Express,db:AppDatabase) {
     const phone='phone' in v?normalizePhone(v.phone):q.phone;
     const service='service' in v?v.service.trim():q.service;
     const quoteDate=v.quoteDate ?? q.quote_date;
-    const consent='consent' in v?v.consent:email===q.email && Boolean(q.consent);
+    const consent='consent' in v?v.consent:email===q.email && phone===q.phone && Boolean(q.consent);
     if (!email && !phone) return {status:400,body:{error:'An email or phone number is required.'}};
     if (consent && !email) return {status:400,body:{error:'Email consent requires a valid email address.'}};
     const dedup=buildDedupKey(email,phone,quoteDate,service);

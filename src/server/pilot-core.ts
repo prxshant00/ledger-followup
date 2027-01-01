@@ -82,10 +82,16 @@ export function initPilot(db: AppDatabase) {
   db.exec('DELETE FROM pilot_sessions WHERE expires<' + Date.now() + '; DELETE FROM pilot_limits WHERE expires<' + Math.floor(Date.now()/1000) + ';');
   if (!deliveryColumns.some(c=>c.name==='attempt_provider')) db.exec('ALTER TABLE pilot_deliveries ADD COLUMN attempt_provider TEXT');
   {
-    const interrupted=db.prepare(`UPDATE pilot_deliveries SET state='failed',error='Interrupted SMTP send; check relay before retrying'
-      WHERE state IN ('sending','retry') AND (attempt_provider='smtp' OR (?='smtp' AND attempt_provider IS NULL))
-      RETURNING id,business_id,quote_id`).all(emailProviderName()) as any[];
-    for (const row of interrupted) createAlert(db,row.business_id,row.quote_id,'send_failed','Check interrupted SMTP send','Check relay logs before sending again.',iso());
+    // An interrupted or previously attempted SMTP/legacy send has no safe
+    // cross-provider idempotency guarantee. Never replay it automatically,
+    // including after a live/test toggle or a provider configuration change.
+    const interrupted=db.prepare(`UPDATE pilot_deliveries SET state='failed',
+      error='Interrupted or unknown-provider send; check provider before retrying'
+      WHERE state IN ('sending','retry','simulated','awaiting_approval','approved')
+        AND (state IN ('sending','retry') OR first_attempt IS NOT NULL)
+        AND (attempt_provider IS NOT 'resend' OR first_attempt IS NULL)
+      RETURNING id,business_id,quote_id`).all() as any[];
+    for (const row of interrupted) createAlert(db,row.business_id,row.quote_id,'send_failed','Check interrupted email send','Check provider logs before sending again.',iso());
   }
   db.exec("UPDATE pilot_deliveries SET state='retry',next_at=NULL WHERE state='sending'; UPDATE pilot_events SET state='retry',next_at=NULL WHERE state='sending';");
 }
@@ -142,10 +148,10 @@ export function decryptSecret(value: string) {
   decipher.setAuthTag(b.subarray(12,28));
   return Buffer.concat([decipher.update(b.subarray(28)),decipher.final()]).toString('utf8');
 }
-export function emitPilotEvent(db: AppDatabase, businessId: number, type: string, data: Record<string,unknown>) {
+export function emitPilotEvent(db: AppDatabase, businessId: number, type: string, data: Record<string,unknown>, simulationOnly = false) {
   const id = crypto.randomUUID();
   const body = JSON.stringify({id,type,createdAt:iso(),businessId,data});
-  const live=Boolean((db.prepare('SELECT live FROM pilot_settings WHERE business_id=?').get(businessId) as any)?.live) && liveReady();
+  const live=!simulationOnly && Boolean((db.prepare('SELECT live FROM pilot_settings WHERE business_id=?').get(businessId) as any)?.live) && liveReady();
   db.prepare('INSERT INTO pilot_events(id,business_id,type,body,state,created_at) VALUES (?,?,?,?,?,?)').run(id,businessId,type,body,live?'pending':'simulated',iso());
 }
 export function stopContact(db: AppDatabase, businessId: number, email: string, reason: string) {
@@ -378,10 +384,10 @@ async function runPilotSchedulerUnlocked(db: AppDatabase, businessId?: number, s
       if (String(JSON.parse(d.payload).to).toLowerCase() !== String(q.email).toLowerCase()) {
         db.prepare("UPDATE pilot_deliveries SET state='blocked',error='Recipient changed',updated_at=? WHERE id=?").run(iso(),d.id); result.blocked++; continue;
       }
-      if (d.first_attempt && (Date.now()-Date.parse(d.first_attempt) >= 23*3600000 || (d.attempt_provider && d.attempt_provider!==emailProviderName()))) {
-        db.prepare("UPDATE pilot_deliveries SET state='failed',error='Retry window expired or provider changed; review required',updated_at=? WHERE id=?").run(iso(),d.id);
+      if (d.first_attempt && (Date.now()-Date.parse(d.first_attempt) >= 23*3600000 || d.attempt_provider!=='resend' || emailProviderName()!=='resend')) {
+        db.prepare("UPDATE pilot_deliveries SET state='failed',error='Retry window expired or provider cannot safely retry; review required',updated_at=? WHERE id=?").run(iso(),d.id);
         emitPilotEvent(db,b.id,'failed_send',{quoteId:q.id,deliveryId:d.id});
-        createAlert(db,b.id,q.id,'send_failed','Delivery needs review','The retry window expired or the sending provider changed.',iso());
+        createAlert(db,b.id,q.id,'send_failed','Delivery needs review','The retry window expired or the provider cannot safely retry.',iso());
         queueOperationalAlert(db,'email delivery needs review',String(d.id)); result.failed++; continue;
       }
       const claimed = db.prepare("UPDATE pilot_deliveries SET state='sending',attempt_provider=?,attempts=attempts+1,first_attempt=COALESCE(first_attempt,?),updated_at=? WHERE id=? AND state IN ('approved','retry')").run(emailProviderName(),iso(),iso(),d.id);
@@ -436,10 +442,10 @@ async function runPilotSchedulerUnlocked(db: AppDatabase, businessId?: number, s
           result.blocked++;
           continue;
         }
-        if (d.first_attempt && (Date.now()-Date.parse(d.first_attempt) >= 23*3600000 || (d.attempt_provider && d.attempt_provider!==emailProviderName()))) {
-          db.prepare("UPDATE pilot_deliveries SET state='failed',error='Retry window expired or provider changed; review required',updated_at=? WHERE id=?").run(iso(),d.id);
+        if (d.first_attempt && (Date.now()-Date.parse(d.first_attempt) >= 23*3600000 || d.attempt_provider!=='resend' || emailProviderName()!=='resend')) {
+          db.prepare("UPDATE pilot_deliveries SET state='failed',error='Retry window expired or provider cannot safely retry; review required',updated_at=? WHERE id=?").run(iso(),d.id);
           emitPilotEvent(db,b.id,'failed_send',{quoteId:d.quote_id,deliveryId:d.id});
-          createAlert(db,b.id,d.quote_id,'send_failed','Delivery needs review','The retry window expired or the sending provider changed.',iso());
+          createAlert(db,b.id,d.quote_id,'send_failed','Delivery needs review','The retry window expired or the provider cannot safely retry.',iso());
           queueOperationalAlert(db,'email delivery needs review',String(d.id));
           result.failed++;
           continue;

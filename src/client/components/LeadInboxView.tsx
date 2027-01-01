@@ -46,6 +46,7 @@ function LeadEditor({lead,businessId,clientMode,timeZone,onClose,onSaved}:{lead:
   },[businessId,lead]);
   useEffect(()=>{const el=dialog.current;el?.showModal();return ()=>el?.close();},[]);
   function change<K extends keyof typeof form>(key:K,value:(typeof form)[K]) {setForm(f=>({...f,[key]:value}));}
+  function changeContact(key:'email'|'phone',value:string) {setForm(f=>({...f,[key]:value,consent:false}));}
   const base='/api/pilot/businesses/'+businessId+'/leads';
   async function save(e:React.FormEvent) {
     e.preventDefault();setBusy(true);setError('');
@@ -56,6 +57,9 @@ function LeadEditor({lead,businessId,clientMode,timeZone,onClose,onSaved}:{lead:
       if(lead) {
         const initial:Record<string,unknown>={name:lead.name,email:lead.email,phone:lead.phone,service:lead.service,source:lead.source,location:lead.location,details:lead.details,owner:lead.owner,consent:lead.consent,hot:lead.hot,dueAt:lead.dueAt,stage:lead.stage};
         for(const k of Object.keys(payload)) if(payload[k]===initial[k] || (k==='dueAt' && form.dueAt===localInput(lead.dueAt))) delete payload[k];
+        // Contact changes invalidate old permission. Preserve an explicit fresh re-check
+        // even when the final checkbox value equals the previous contact's value.
+        if(form.email!==lead.email || form.phone!==lead.phone) payload.consent=form.consent;
         if(form.stage==='quoted' && !lead.converted) {payload.stage='quoted';payload.quoteValue=Number(form.quoteValue);}
       }
       await call(base+(lead?'/'+lead.id:''),lead?'PATCH':'POST',payload);
@@ -104,8 +108,8 @@ function LeadEditor({lead,businessId,clientMode,timeZone,onClose,onSaved}:{lead:
         <div className="lead-form-grid">
           <label>Customer name<input className={field} required maxLength={200} value={form.name} onChange={e=>change('name',e.target.value)}/></label>
           <label>Service required<input className={field} required maxLength={200} placeholder="e.g. Boiler repair" value={form.service} onChange={e=>change('service',e.target.value)}/></label>
-          <label>Email address<input className={field} type="email" maxLength={254} value={form.email} onChange={e=>{change('email',e.target.value);change('consent',false);}}/></label>
-          <label>Phone number<input className={field} type="tel" maxLength={254} value={form.phone} onChange={e=>change('phone',e.target.value)}/></label>
+          <label>Email address<input className={field} type="email" maxLength={254} value={form.email} onChange={e=>changeContact('email',e.target.value)}/></label>
+          <label>Phone number<input className={field} type="tel" maxLength={254} value={form.phone} onChange={e=>changeContact('phone',e.target.value)}/></label>
           <label>Source<select className={field} value={form.source} onChange={e=>change('source',e.target.value)}>{Array.from(new Set([...sources,form.source])).map(s=><option key={s}>{s}</option>)}</select></label>
           <label>Location / postcode<input className={field} maxLength={254} value={form.location} onChange={e=>change('location',e.target.value)}/></label>
           {lead&&<label>Pipeline stage<select className={field} value={form.stage} onChange={e=>change('stage',e.target.value as Stage)}>{Object.entries(stages).filter(([k])=>!lead.converted||['quoted','won','lost'].includes(k)).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>}
@@ -116,7 +120,7 @@ function LeadEditor({lead,businessId,clientMode,timeZone,onClose,onSaved}:{lead:
           <label className="lead-span">Enquiry notes<textarea className={field} rows={3} maxLength={10000} value={form.details} onChange={e=>change('details',e.target.value)}/></label>
         </div>
         {lead?.suppressed && form.email===lead.email && <div className="lead-error">Email follow-ups are blocked for this address.</div>}
-        <div className="lead-checks"><label><input type="checkbox" disabled={lead?.suppressed && form.email===lead.email} checked={form.consent && !(lead?.suppressed && form.email===lead.email)} onChange={e=>change('consent',e.target.checked)}/> Email follow-up permitted</label><label><input type="checkbox" checked={form.hot} onChange={e=>change('hot',e.target.checked)}/> Priority enquiry</label></div>
+        <div className="lead-checks"><label><input type="checkbox" disabled={busy || !form.email.trim() || (lead?.suppressed && form.email===lead.email)} checked={form.consent && Boolean(form.email.trim()) && !(lead?.suppressed && form.email===lead.email)} onChange={e=>change('consent',e.target.checked)}/> Email follow-up permitted</label><label><input type="checkbox" checked={form.hot} onChange={e=>change('hot',e.target.checked)}/> Priority enquiry</label></div>
         {error&&<div role="alert" className="lead-error"><AlertCircle size={16}/>{error}</div>}
         <div className="lead-dialog-actions"><button type="button" className="lead-secondary" onClick={onClose}>Cancel</button><button className="lead-primary" disabled={busy}><Check size={16}/>{busy?'Saving…':'Save enquiry'}</button></div>
       </form>
@@ -193,7 +197,7 @@ export function LeadInboxView({businessId,onRefresh,clientMode=false,timeZone}:{
   const now=Date.now();
   const due=leads.filter(l=>l.dueAt && Date.parse(l.dueAt)<=now && !['quoted','won','lost'].includes(l.stage)).length;
   const rows=useMemo(()=>leads.filter(l=>(filter==='all'||(filter==='due'?!!l.dueAt&&Date.parse(l.dueAt)<=Date.now()&&!['quoted','won','lost'].includes(l.stage):filter==='priority'?l.hot&&!['won','lost'].includes(l.stage):l.stage===filter)) && [l.name,l.email,l.phone,l.service,l.source,l.location,l.owner].join(' ').toLowerCase().includes(search.toLowerCase().trim())),[leads,filter,search]);
-  function saved(){setEditor(undefined);setRevision(v=>v+1);void onRefresh?.().catch(()=>{});}
+  function saved(){setLoading(true);setEditor(undefined);setRevision(v=>v+1);void onRefresh?.().catch(()=>{});}
   return <div className="lead-workspace">
     <div className="lead-heading"><div><div className="lead-kicker">Pipeline workspace</div><h1>Enquiry inbox</h1><p>Capture missed calls, track opportunities and schedule reviewed follow-ups.</p></div><button className="lead-primary" onClick={()=>setEditor(null)}><Plus size={17}/>Add enquiry</button></div>
     <div className="lead-stats">

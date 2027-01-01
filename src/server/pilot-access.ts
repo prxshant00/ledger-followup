@@ -12,13 +12,39 @@ const emailOf = (v: unknown) => (typeof v === 'string' ? v.trim().toLowerCase() 
 const validPassword = (v: unknown): v is string =>
   typeof v === 'string' && v.trim().length >= 12 && v.length <= 256;
 const passwordHint = 'Choose a password of 12 to 256 characters.';
+// Local setups without a durable master key fail closed after process restart:
+// they require a new administrator login, but keep client sessions intact.
+const localCredentialKey = crypto.randomBytes(32);
 
-function sessionHash(req: Request) {
+function syncAdminCredential(db: AppDatabase) {
+  const masterKey = Buffer.from(process.env.LEDGER_MASTER_KEY || '', 'base64');
+  const fingerprint = crypto.createHmac('sha256', masterKey.length === 32 ? masterKey : localCredentialKey)
+    .update('ledger-admin-credential-v1\0').update(process.env.LEDGER_ADMIN_PASSWORD || '').digest('hex');
+  const previous = db.prepare('SELECT fingerprint FROM pilot_admin_credential WHERE id=1').get();
+  if (previous?.fingerprint !== fingerprint) {
+    // The triggers atomically revoke all existing admin sessions on initial
+    // migration and every detected credential change, including password reuse.
+    db.prepare(`INSERT INTO pilot_admin_credential(id,fingerprint) VALUES (1,?)
+      ON CONFLICT(id) DO UPDATE SET fingerprint=excluded.fingerprint
+      WHERE pilot_admin_credential.fingerprint<>excluded.fingerprint`).run(fingerprint);
+  }
+}
+
+function sessionToken(req: Request) {
   const cookie = (req.headers.cookie || '')
     .split(';')
     .map((x) => x.trim())
     .find((x) => x.startsWith('ledger_session='));
-  return digest(cookie?.slice('ledger_session='.length) || '');
+  return cookie?.slice('ledger_session='.length) || '';
+}
+function sessionHash(req: Request) {
+  return digest(sessionToken(req));
+}
+// Old administrator tokens must not survive a credential rotation. The token
+// remains random and the database never stores either it or the password.
+function adminSessionHash(token: string) {
+  return crypto.createHmac('sha256', process.env.LEDGER_ADMIN_PASSWORD || '')
+    .update('ledger-admin-session-v1\0').update(token).digest('hex');
 }
 function originAllowed(req: Request) {
   const origin = req.get('origin');
@@ -55,7 +81,7 @@ async function matches(password: string, stored?: string) {
 
 function endSession(db: AppDatabase, req: Request) {
   const hash = sessionHash(req);
-  db.prepare('DELETE FROM pilot_sessions WHERE hash=?').run(hash);
+  db.prepare('DELETE FROM pilot_sessions WHERE hash=?').run(adminSessionHash(sessionToken(req)));
   db.prepare('DELETE FROM client_sessions WHERE hash=?').run(hash);
 }
 function beginSession(db: AppDatabase, req: Request, res: Response, memberId?: number) {
@@ -70,7 +96,7 @@ function beginSession(db: AppDatabase, req: Request, res: Response, memberId?: n
     );
     db.prepare('UPDATE client_members SET last_login=? WHERE id=?').run(iso(), memberId);
   } else {
-    db.prepare('INSERT INTO pilot_sessions(hash,expires) VALUES (?,?)').run(digest(token), expires);
+    db.prepare('INSERT INTO pilot_sessions(hash,expires) VALUES (?,?)').run(adminSessionHash(token), expires);
   }
   const secure =
     process.env.NODE_ENV === 'production' || !!process.env.LEDGER_PUBLIC_URL?.startsWith('https://');
@@ -108,7 +134,7 @@ function currentClient(db: AppDatabase, req: Request) {
 function isAdmin(db: AppDatabase, req: Request) {
   return (
     configured() &&
-    !!db.prepare('SELECT 1 FROM pilot_sessions WHERE hash=? AND expires>?').get(sessionHash(req), Date.now())
+    !!db.prepare('SELECT 1 FROM pilot_sessions WHERE hash=? AND expires>?').get(adminSessionHash(sessionToken(req)), Date.now())
   );
 }
 
@@ -134,6 +160,15 @@ function clientCanAccess(req: Request, businessId: number) {
 
 export function installSignIn(app: Express, db: AppDatabase) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS pilot_admin_credential (
+      id INTEGER PRIMARY KEY CHECK(id=1),
+      fingerprint TEXT NOT NULL
+    );
+    CREATE TRIGGER IF NOT EXISTS pilot_revoke_admin_sessions_on_initial_credential
+      AFTER INSERT ON pilot_admin_credential BEGIN DELETE FROM pilot_sessions; END;
+    CREATE TRIGGER IF NOT EXISTS pilot_revoke_admin_sessions_on_credential_change
+      AFTER UPDATE OF fingerprint ON pilot_admin_credential
+      WHEN OLD.fingerprint<>NEW.fingerprint BEGIN DELETE FROM pilot_sessions; END;
     CREATE TABLE IF NOT EXISTS client_members (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
@@ -149,6 +184,12 @@ export function installSignIn(app: Express, db: AppDatabase) {
     CREATE INDEX IF NOT EXISTS client_session_member ON client_sessions(member_id);
   `);
   db.prepare('DELETE FROM client_sessions WHERE expires<=?').run(Date.now());
+  syncAdminCredential(db);
+  app.use('/api', (req, _res, next) => {
+    // Keep the public health endpoint's dedicated failure handling intact.
+    if (req.path !== '/health') syncAdminCredential(db);
+    next();
+  });
   app.get('/api/pilot/session', (req, res) => {
     const client = currentClient(db, req);
     const admin = isAdmin(db, req);

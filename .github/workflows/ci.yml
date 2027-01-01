@@ -54,18 +54,26 @@ jobs:
           set -eu
           umask 077
           printf '%s\n' "LEDGER_ADMIN_PASSWORD=$(openssl rand -hex 24)" \
-            "LEDGER_MASTER_KEY=$(openssl rand -base64 32)" LEDGER_ALLOW_LIVE=0 \
+            "LEDGER_MASTER_KEY=$(openssl rand -base64 32)" \
+            "LEDGER_BACKUP_KEY=$(openssl rand -base64 32)" LEDGER_ALLOW_LIVE=0 \
             LEDGER_HOST=ledger.example.test LEDGER_PUBLIC_URL=https://ledger.example.test > .env.pilot.local
-          export COMPOSE_FILE=compose.pilot.yml LEDGER_HOST=ledger.example.test
-          docker compose config --quiet
+          export LEDGER_HOST=ledger.example.test
           mkdir -p simulated-offhost
-          chmod 700 simulated-offhost
-          printf 'LEDGER_BACKUP_KEY=%s\n' "$(openssl rand -base64 32)" > .env.backup.local
+          sudo chown 1000:1000 simulated-offhost
+          sudo chmod 700 simulated-offhost
           export LEDGER_OFFHOST_HOST_DIR="$PWD/simulated-offhost"
-          docker compose -f compose.pilot.yml -f compose.offhost.yml config --quiet
-          docker compose build app backup
-          docker compose up -d --wait --wait-timeout 150 app
-          docker compose exec -T app node -e "require('fs').accessSync('n8n/pilot/ledger-quote-intake.json')"
-          docker compose run --rm --no-deps backup node scripts/backup.mjs
-          docker compose run --rm --no-deps backup node scripts/backup.mjs --health
-          docker compose down --volumes
+          compose() { docker compose --env-file .env.pilot.local -f compose.pilot.yml "$@"; }
+          remote_compose() { docker compose --env-file .env.pilot.local -f compose.pilot.yml -f compose.offhost.yml "$@"; }
+          trap 'compose down --volumes' EXIT
+          compose config --quiet
+          remote_compose config --quiet
+          compose build app backup
+          compose up -d --wait --wait-timeout 150 app
+          compose exec -T app node -e "require('fs').accessSync('n8n/pilot/ledger-quote-intake.json')"
+          compose exec -T app node --input-type=module - seed < scripts/container-smoke.mjs
+          compose restart app
+          compose up -d --wait --wait-timeout 150 app
+          compose exec -T app node --input-type=module - check < scripts/container-smoke.mjs
+          remote_compose run --rm --no-deps backup node scripts/backup.mjs
+          remote_compose run --rm --no-deps backup node scripts/backup.mjs --health
+          remote_compose run --rm --no-deps -T backup node --input-type=module - restore < scripts/container-smoke.mjs

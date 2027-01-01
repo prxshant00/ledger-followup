@@ -171,7 +171,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  updateQuote: (businessId: number, quoteId: number, payload: Partial<Quote>) =>
+  updateQuote: (businessId: number, quoteId: number, payload: Partial<Quote> & { expectedVersion?: string }) =>
     request<Quote>(`/api/businesses/${businessId}/quotes/${quoteId}`, {
       method: 'PUT',
       body: JSON.stringify(payload),

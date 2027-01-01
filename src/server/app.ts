@@ -1,6 +1,7 @@
 import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { installPilot } from './pilot-routes.js';
+import { quoteEditVersion } from '../shared/quote-edit.js';
 import { markPilot } from './pilot-mode.js';
 import { fireQuoteWorkflow } from './pilot-workflows.js';
 import { runPilotScheduler, emitPilotEvent, iso } from './pilot-core.js';
@@ -1852,7 +1853,8 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
     const quoteDate = String(b.quoteDate ?? getLocalDateAndTime(getNow(db), biz.timeZone).dateStr).trim();
     const value = Number(b.value ?? 0);
     const status = (['open', 'replied', 'won', 'lost'].includes(b.status) ? b.status : 'open') as QuoteStatus;
-    const consent = Boolean(b.consent);
+    if (b.consent !== undefined && typeof b.consent !== 'boolean') return res.status(400).json({error:'Consent must be a boolean.'});
+    const consent = b.consent === true;
     if (options.pilot && consent && !email) return res.status(400).json({error:'Email consent requires a valid email address.'});
     const preferred = ['email', 'sms', 'auto'].includes(b.preferredChannel) ? b.preferredChannel : 'auto';
     const notes = String(b.notes ?? '').trim();
@@ -1917,6 +1919,14 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
       return;
     }
     const b = req.body ?? {};
+    // Browser editors submit their original revision. Preserve compatibility with
+    // older API callers that omit the token, but reject stale editor snapshots.
+    if ('expectedVersion' in b) {
+      if (typeof b.expectedVersion !== 'string') return res.status(400).json({error:'Invalid quote revision.'});
+      if (b.expectedVersion !== quoteEditVersion(mapQuoteRow(existing))) {
+        return res.status(409).json({error:'Quote changed while you were editing. Close and reopen it to review the latest details.'});
+      }
+    }
     if (options.pilot && (
       ['name','service','notes','quoteDate'].some(k => k in b && typeof b[k] !== 'string') ||
       ['email','phone'].some(k => k in b && b[k] !== null && typeof b[k] !== 'string') ||
@@ -1932,11 +1942,12 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
     const phone = b.phone !== undefined ? normalizePhone(b.phone) : existing.phone;
     const value = b.value !== undefined ? Number(b.value) : existing.value;
     const status = (['open', 'replied', 'won', 'lost'].includes(b.status) ? b.status : existing.status) as QuoteStatus;
-    const consent = b.consent !== undefined ? Boolean(b.consent) : existing.consent === 1 && (!options.pilot || email === existing.email);
+    if (b.consent !== undefined && typeof b.consent !== 'boolean') return res.status(400).json({error:'Consent must be a boolean.'});
+    const consent = b.consent !== undefined ? b.consent : existing.consent === 1 && email === existing.email && phone === existing.phone;
     const preferred = ['email', 'sms', 'auto'].includes(b.preferredChannel) ? b.preferredChannel : existing.preferred_channel;
     const notes = b.notes !== undefined ? String(b.notes) : existing.notes ?? '';
 
-    if (!name || !service || (!email && !phone) || !Number.isFinite(value) || value < 0) {
+    if (!name || !service || (!email && !phone) || (email && !isValidEmail(email)) || (phone && !isValidPhone(phone)) || !Number.isFinite(value) || value < 0) {
       res.status(400).json({ error: 'Invalid quote fields.' });
       return;
     }
@@ -1948,13 +1959,14 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
     }
     const quoteDate =
       b.quoteDate && isValidDateYYYYMMDD(String(b.quoteDate)) ? String(b.quoteDate) : existing.quote_date;
-    let dedupKey=existing.dedup_key;
+    let dedupKey=String(existing.dedup_key).startsWith('lead:') ? existing.dedup_key : buildDedupKey(email,phone,quoteDate,service);
     if (options.pilot) {
-      if (!db.prepare('SELECT 1 FROM pilot_leads WHERE business_id=? AND quote_id=?').get(bizId,quoteId))
-        dedupKey=buildDedupKey(email,phone,quoteDate,service);
+      dedupKey=db.prepare('SELECT 1 FROM pilot_leads WHERE business_id=? AND quote_id=?').get(bizId,quoteId) ? existing.dedup_key : buildDedupKey(email,phone,quoteDate,service);
       if (findDuplicateQuote(db,bizId,email,phone,quoteDate,service,quoteId) ||
         db.prepare('SELECT 1 FROM quotes WHERE business_id=? AND dedup_key=? AND id<>?').get(bizId,dedupKey,quoteId))
         return res.status(409).json({error:'A quote with this contact, date, and service already exists.'});
+    } else if (db.prepare('SELECT 1 FROM quotes WHERE business_id=? AND dedup_key=? AND id<>?').get(bizId,dedupKey,quoteId)) {
+      return res.status(409).json({error:'A quote with this contact, date, and service already exists.'});
     }
     const nowIso = getNowIso(db);
     db.prepare(`
