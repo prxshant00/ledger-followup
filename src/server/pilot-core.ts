@@ -29,6 +29,13 @@ export function initPilot(db: AppDatabase) {
     'CREATE TABLE IF NOT EXISTS pilot_provider_events (id TEXT PRIMARY KEY, state TEXT NOT NULL, created_at TEXT NOT NULL);'
   );
   db.exec("CREATE TABLE IF NOT EXISTS pilot_notices (id TEXT PRIMARY KEY,business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,kind TEXT NOT NULL,recipient TEXT NOT NULL,state TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,next_at INTEGER NOT NULL DEFAULT 0,first_at INTEGER,created_at TEXT NOT NULL);");
+  db.exec(`CREATE TRIGGER IF NOT EXISTS pilot_stop_pending_delivery
+    AFTER UPDATE OF status,consent ON quotes
+    WHEN (NEW.status IN ('won','lost') AND OLD.status<>NEW.status) OR (NEW.consent=0 AND OLD.consent=1)
+    BEGIN
+      UPDATE pilot_deliveries SET state='blocked',error='Quote closed or consent withdrawn',updated_at=NEW.updated_at
+        WHERE business_id=NEW.business_id AND quote_id=NEW.id AND state IN ('retry','simulated','queued','approved','awaiting_approval');
+    END;`);
   const settingsColumns=db.prepare('PRAGMA table_info(pilot_settings)').all() as any[];
   if (!settingsColumns.some(c=>c.name==='notify_new')) db.exec('ALTER TABLE pilot_settings ADD COLUMN notify_new INTEGER NOT NULL DEFAULT 1');
   if (!settingsColumns.some(c=>c.name==='notify_due')) db.exec('ALTER TABLE pilot_settings ADD COLUMN notify_due INTEGER NOT NULL DEFAULT 1');
@@ -37,6 +44,13 @@ export function initPilot(db: AppDatabase) {
   const deliveryColumns = db.prepare('PRAGMA table_info(pilot_deliveries)').all() as any[];
   if (!deliveryColumns.some(c=>c.name==='lead_revision')) db.exec('ALTER TABLE pilot_deliveries ADD COLUMN lead_revision INTEGER');
   db.exec('DELETE FROM pilot_sessions WHERE expires<' + Date.now() + '; DELETE FROM pilot_limits WHERE expires<' + Math.floor(Date.now()/1000) + ';');
+  if (!deliveryColumns.some(c=>c.name==='attempt_provider')) db.exec('ALTER TABLE pilot_deliveries ADD COLUMN attempt_provider TEXT');
+  {
+    const interrupted=db.prepare(`UPDATE pilot_deliveries SET state='failed',error='Interrupted SMTP send; check relay before retrying'
+      WHERE state IN ('sending','retry') AND (attempt_provider='smtp' OR (?='smtp' AND attempt_provider IS NULL))
+      RETURNING id,business_id,quote_id`).all(emailProviderName()) as any[];
+    for (const row of interrupted) createAlert(db,row.business_id,row.quote_id,'send_failed','Check interrupted SMTP send','Check relay logs before sending again.',iso());
+  }
   db.exec("UPDATE pilot_deliveries SET state='retry',next_at=NULL WHERE state='sending'; UPDATE pilot_events SET state='retry',next_at=NULL WHERE state='sending';");
 }
 export function pilotNotice(db:AppDatabase,b:number,kind:'new_enquiry'|'follow_up_due',identity:string,quoteId:number) {
@@ -45,13 +59,13 @@ export function pilotNotice(db:AppDatabase,b:number,kind:'new_enquiry'|'follow_u
   const id=digest(b+':'+kind+':'+identity);
   const owner=db.prepare('SELECT owner_email FROM businesses WHERE id=?').get(b) as any;
   const recipient=String(owner?.owner_email||'').trim();
-  const live=Boolean(settings?.live) && liveReady();
+  const live=Boolean(settings?.live) && liveReady() && resendConfigured();
   const inserted=db.prepare('INSERT OR IGNORE INTO pilot_notices(id,business_id,kind,recipient,state,created_at) VALUES (?,?,?,?,?,?)')
     .run(id,b,kind,recipient,live && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)?'pending':'simulated',iso());
   if (inserted.changes) createAlert(db,b,quoteId,kind,kind==='new_enquiry'?'New enquiry received':'Follow-up due',kind==='new_enquiry'?'Review the enquiry in your inbox.':'A scheduled follow-up needs attention.',iso());
 }
 export async function flushPilotNotices(db:AppDatabase,send:typeof fetch=fetch) {
-  if (!liveReady()) return;
+  if (!liveReady() || !resendConfigured()) return;
   const rows=db.prepare("SELECT n.* FROM pilot_notices n JOIN pilot_settings s ON s.business_id=n.business_id WHERE n.state='pending' AND n.next_at<=? AND s.live=1 LIMIT 10").all(Date.now()) as any[];
   for(const row of rows) {
     const enabled=db.prepare('SELECT s.notify_new,s.notify_due,b.owner_email FROM pilot_settings s JOIN businesses b ON b.id=s.business_id WHERE s.business_id=?').get(row.business_id) as any;
@@ -99,7 +113,15 @@ export function emitPilotEvent(db: AppDatabase, businessId: number, type: string
 }
 export function stopContact(db: AppDatabase, businessId: number, email: string, reason: string) {
   const normalized = email.trim().toLowerCase();
-  db.prepare("INSERT OR IGNORE INTO suppressions(business_id,contact_type,contact_value,reason,created_at) VALUES (?,'email',?,?,?)").run(businessId,normalized,reason,iso());
+  const now=iso();
+  const saved=db.prepare("INSERT OR IGNORE INTO suppressions(business_id,contact_type,contact_value,reason,created_at) VALUES (?,'email',?,?,?)").run(businessId,normalized,reason,now);
+  if (saved.changes && !reason.startsWith('email.')) {
+    const quotes=db.prepare('SELECT id FROM quotes WHERE business_id=? AND lower(email)=? ORDER BY id DESC').all(businessId,normalized) as {id:number}[];
+    // One business opt-out per address, with a timeline entry for every affected enquiry.
+    quotes.forEach((q,index)=>logQuoteEvent(db,businessId,q.id,index?'contact_suppressed':'opt_out_stop','Email follow-ups stopped',now,reason));
+  }
+  db.prepare(`UPDATE pilot_leads SET due_at=NULL,updated_at=? WHERE business_id=? AND due_at IS NOT NULL
+    AND quote_id IN (SELECT id FROM quotes WHERE business_id=? AND lower(email)=?)`).run(now,businessId,businessId,normalized);
   db.prepare("UPDATE pilot_deliveries SET state='blocked',error=?,updated_at=? WHERE business_id=? AND state IN ('retry','simulated','queued','approved','awaiting_approval') AND quote_id IN (SELECT id FROM quotes WHERE business_id=? AND lower(email)=?)").run(reason,iso(),businessId,businessId,normalized);
 }
 export function recordReply(db: AppDatabase, businessId: number, quoteId: number, body: string) {
@@ -252,13 +274,13 @@ async function runPilotSchedulerUnlocked(db: AppDatabase, businessId?: number, s
       if (String(JSON.parse(d.payload).to).toLowerCase() !== String(q.email).toLowerCase()) {
         db.prepare("UPDATE pilot_deliveries SET state='blocked',error='Recipient changed',updated_at=? WHERE id=?").run(iso(),d.id); result.blocked++; continue;
       }
-      if (d.first_attempt && Date.now()-Date.parse(d.first_attempt) >= 23*3600000) {
-        db.prepare("UPDATE pilot_deliveries SET state='failed',error='Idempotency window expired; review required',updated_at=? WHERE id=?").run(iso(),d.id);
+      if (d.first_attempt && (Date.now()-Date.parse(d.first_attempt) >= 23*3600000 || (d.attempt_provider && d.attempt_provider!==emailProviderName()))) {
+        db.prepare("UPDATE pilot_deliveries SET state='failed',error='Retry window expired or provider changed; review required',updated_at=? WHERE id=?").run(iso(),d.id);
         emitPilotEvent(db,b.id,'failed_send',{quoteId:q.id,deliveryId:d.id});
-        createAlert(db,b.id,q.id,'send_failed','Delivery needs review','The provider idempotency window expired.',iso());
+        createAlert(db,b.id,q.id,'send_failed','Delivery needs review','The retry window expired or the sending provider changed.',iso());
         queueOperationalAlert(db,'email delivery needs review',String(d.id)); result.failed++; continue;
       }
-      const claimed = db.prepare("UPDATE pilot_deliveries SET state='sending',attempts=attempts+1,first_attempt=COALESCE(first_attempt,?),updated_at=? WHERE id=? AND state IN ('approved','retry')").run(iso(),iso(),d.id);
+      const claimed = db.prepare("UPDATE pilot_deliveries SET state='sending',attempt_provider=?,attempts=attempts+1,first_attempt=COALESCE(first_attempt,?),updated_at=? WHERE id=? AND state IN ('approved','retry')").run(emailProviderName(),iso(),iso(),d.id);
       if (!claimed.changes) continue;
       const p = JSON.parse(d.payload);
       const base = process.env.LEDGER_PUBLIC_URL!.replace(/\/$/,'');
@@ -280,7 +302,7 @@ async function runPilotSchedulerUnlocked(db: AppDatabase, businessId?: number, s
         result.sent++; sentToday++;
       } catch (e) {
         const attempts = d.attempts+1;
-        const terminal = attempts >= Math.max(1,b.maxRetries);
+        const terminal = emailProviderName()==='smtp' || attempts >= Math.max(1,b.maxRetries);
         const error = e instanceof Error ? e.message.slice(0,200) : 'Send failed';
         db.prepare('UPDATE pilot_deliveries SET state=?,error=?,next_at=?,updated_at=? WHERE id=?').run(terminal?'failed':'retry',error,new Date(Date.now()+Math.max(1,b.retryDelayMinutes)*60000).toISOString(),iso(),d.id);
         if (terminal) {
@@ -292,16 +314,34 @@ async function runPilotSchedulerUnlocked(db: AppDatabase, businessId?: number, s
     }
     // Dispatch approved manual / AI-drafted replies (step >= 100)
     if (live) {
-      const manualDrafts = db.prepare("SELECT d.*, q.email AS q_email, q.consent AS q_consent, q.status AS q_status FROM pilot_deliveries d JOIN quotes q ON q.id=d.quote_id AND q.business_id=d.business_id WHERE d.business_id=? AND d.step>=100 AND d.state IN ('approved','retry') AND (d.next_at IS NULL OR d.next_at<=?) ORDER BY d.id LIMIT 20").all(b.id,iso()) as any[];
-      for (const d of manualDrafts) {
-        if (sentToday >= b.dailyCap) break;
+      const manualDrafts = db.prepare(`SELECT id FROM pilot_deliveries
+        WHERE business_id=? AND step>=100 AND state IN ('approved','retry') AND (next_at IS NULL OR next_at<=?)
+        ORDER BY id`).all(b.id,iso()) as {id:number}[];
+      const readDraft = db.prepare(`SELECT d.*,q.email AS q_email,q.consent AS q_consent,q.status AS q_status,q.last_sent_at
+        FROM pilot_deliveries d JOIN quotes q ON q.id=d.quote_id AND q.business_id=d.business_id
+        JOIN businesses b ON b.id=d.business_id JOIN pilot_settings s ON s.business_id=b.id
+        WHERE d.business_id=? AND d.id=? AND d.state IN ('approved','retry') AND b.is_paused=0 AND s.live=1`);
+      for (const item of manualDrafts) {
+        if (sentToday >= b.dailyCap || !liveReady()) break;
+        // Earlier sends may have yielded to a reply, pause or another change.
+        const d = readDraft.get(b.id,item.id) as any;
+        if (!d) continue;
         const p = JSON.parse(d.payload);
         if (d.q_status !== 'open' || !d.q_consent || !d.q_email || isPersonSuppressed(db,b.id,d.q_email,null) || String(p.to).toLowerCase() !== String(d.q_email).toLowerCase()) {
           db.prepare("UPDATE pilot_deliveries SET state='blocked',error='Consent, status, or recipient changed',updated_at=? WHERE id=?").run(iso(),d.id);
           result.blocked++;
           continue;
         }
-        const claimed = db.prepare("UPDATE pilot_deliveries SET state='sending',attempts=attempts+1,first_attempt=COALESCE(first_attempt,?),updated_at=? WHERE id=? AND state IN ('approved','retry')").run(iso(),iso(),d.id);
+        if (d.first_attempt && (Date.now()-Date.parse(d.first_attempt) >= 23*3600000 || (d.attempt_provider && d.attempt_provider!==emailProviderName()))) {
+          db.prepare("UPDATE pilot_deliveries SET state='failed',error='Retry window expired or provider changed; review required',updated_at=? WHERE id=?").run(iso(),d.id);
+          emitPilotEvent(db,b.id,'failed_send',{quoteId:d.quote_id,deliveryId:d.id});
+          createAlert(db,b.id,d.quote_id,'send_failed','Delivery needs review','The retry window expired or the sending provider changed.',iso());
+          queueOperationalAlert(db,'email delivery needs review',String(d.id));
+          result.failed++;
+          continue;
+        }
+        if (d.last_sent_at && Date.now()-Date.parse(d.last_sent_at)<b.minGapDays*86400000) continue;
+        const claimed = db.prepare("UPDATE pilot_deliveries SET state='sending',attempt_provider=?,attempts=attempts+1,first_attempt=COALESCE(first_attempt,?),updated_at=? WHERE id=? AND state IN ('approved','retry')").run(emailProviderName(),iso(),iso(),d.id);
         if (!claimed.changes) continue;
         const base = process.env.LEDGER_PUBLIC_URL!.replace(/\/$/,'');
         const unsubscribe = base + '/unsubscribe/' + d.token;
@@ -322,7 +362,7 @@ async function runPilotSchedulerUnlocked(db: AppDatabase, businessId?: number, s
           result.sent++; sentToday++;
         } catch (e) {
           const attempts = d.attempts+1;
-          const terminal = attempts >= Math.max(1,b.maxRetries);
+          const terminal = emailProviderName()==='smtp' || attempts >= Math.max(1,b.maxRetries);
           const error = e instanceof Error ? e.message.slice(0,200) : 'Send failed';
           db.prepare('UPDATE pilot_deliveries SET state=?,error=?,next_at=?,updated_at=? WHERE id=?').run(terminal?'failed':'retry',error,new Date(Date.now()+Math.max(1,b.retryDelayMinutes)*60000).toISOString(),iso(),d.id);
           if (terminal) {

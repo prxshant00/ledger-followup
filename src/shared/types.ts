@@ -102,7 +102,7 @@ export interface OutboxMessage {
   quoteName?: string;
   stepNumber: number | null;
   messageType: OutboxMessageType;
-  deliveryMode: DeliveryMode;
+  deliveryMode: DeliveryMode | 'resend' | 'smtp';
   channel: MessageChannel;
   recipient: string;
   subject: string | null;

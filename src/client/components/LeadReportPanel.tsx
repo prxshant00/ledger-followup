@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Download, BarChart3 } from 'lucide-react';
 
 type Report={total:number;followUpsSent:number;dueNow:number;stages:Record<string,number>;sources:Array<{source:string;total:number;won:number;lost:number}>;start:string;end:string};
-export function LeadReportPanel({businessId}:{businessId:number}) {
+export function LeadReportPanel({businessId,revision}:{businessId:number;revision:number}) {
   const [period,setPeriod]=useState<'week'|'month'>('week');
   const [open,setOpen]=useState(false);
   const [data,setData]=useState<Report|null>(null);
@@ -14,7 +14,7 @@ export function LeadReportPanel({businessId}:{businessId:number}) {
       const v=await r.json();if(!r.ok)throw Error(v.error||'Report unavailable.');return v;
     }).then(v=>{if(active)setData(v);}).catch(e=>{if(active)setError(e.message);});
     return ()=>{active=false;};
-  },[businessId,period,open]);
+  },[businessId,period,open,revision]);
   return <section className="lead-list">
     <button type="button" className="lead-report-toggle" aria-expanded={open} onClick={()=>setOpen(v=>!v)}><span><BarChart3 size={18}/>Enquiry performance</span><span>{open?'Close report':'View report'}</span></button>
     {open&&<div className="lead-report-body">

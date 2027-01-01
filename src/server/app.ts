@@ -1698,8 +1698,11 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
 
     const sentTotal = (db.prepare(`SELECT COUNT(*) AS c FROM outbox_messages WHERE business_id = ? AND status = 'sent'`).get(id) as any).c;
     const autoRepliesTotal = (db.prepare(`SELECT COUNT(*) AS c FROM conversation_messages WHERE business_id = ? AND direction = 'outbound_auto_reply' AND status = 'sent'`).get(id) as any).c;
-    const failedTotal = (db.prepare(`SELECT COUNT(*) AS c FROM outbox_messages WHERE business_id = ? AND status = 'failed'`).get(id) as any).c;
-    const retryingTotal = (db.prepare(`SELECT COUNT(*) AS c FROM outbox_messages WHERE business_id = ? AND status = 'retrying'`).get(id) as any).c;
+    const deliveryCounts = options.pilot
+      ? db.prepare("SELECT COUNT(*) FILTER (WHERE state IN ('failed','bounced')) failed, COUNT(*) FILTER (WHERE state='retry') retrying FROM pilot_deliveries WHERE business_id=?").get(id)
+      : db.prepare("SELECT COUNT(*) FILTER (WHERE status='failed') failed, COUNT(*) FILTER (WHERE status='retrying') retrying FROM outbox_messages WHERE business_id=?").get(id);
+    const failedTotal = Number(deliveryCounts?.failed ?? 0);
+    const retryingTotal = Number(deliveryCounts?.retrying ?? 0);
     const repliesNeedingAction = (db.prepare(`SELECT COUNT(*) AS c FROM alerts WHERE business_id = ? AND type IN ('reply_received', 'escalation') AND is_resolved = 0`).get(id) as any).c;
     const openAlertsCount = (db.prepare(`SELECT COUNT(*) AS c FROM alerts WHERE business_id = ? AND is_resolved = 0`).get(id) as any).c;
     const wonRow = db.prepare(`SELECT COUNT(*) AS c, COALESCE(SUM(value), 0) AS total FROM ${quoteReadTable} WHERE business_id = ? AND status = 'won'`).get(id) as any;
@@ -1991,7 +1994,7 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
       res.status(400).json({ error: 'Invalid status. Use open, replied, won, or lost.' });
       return;
     }
-    const existing = db.prepare('SELECT * FROM quotes WHERE id = ? AND business_id = ?').get(quoteId, bizId) as any;
+    const existing = db.prepare(`SELECT * FROM ${quoteReadTable} WHERE id = ? AND business_id = ?`).get(quoteId, bizId) as any;
     if (!existing) {
       res.status(404).json({ error: 'Quote not found.' });
       return;
@@ -2080,7 +2083,7 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
       quoteName: r.quote_name,
       stepNumber: r.step_number,
       messageType: 'followup',
-      deliveryMode: r.delivery_mode === 'n8n' ? 'n8n' : 'mock',
+      deliveryMode: ['resend','smtp','n8n'].includes(r.delivery_mode) ? r.delivery_mode : 'mock',
       channel: r.channel,
       recipient: r.recipient,
       subject: r.subject,
@@ -2113,7 +2116,7 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
       quoteName: r.quote_name,
       stepNumber: null,
       messageType: r.direction === 'outbound_auto_reply' ? 'auto_reply' : 'manual',
-      deliveryMode: r.delivery_mode === 'n8n' ? 'n8n' : 'mock',
+      deliveryMode: ['resend','smtp','n8n'].includes(r.delivery_mode) ? r.delivery_mode : 'mock',
       channel: r.channel,
       recipient: r.recipient,
       subject: r.subject,
@@ -2195,7 +2198,7 @@ export function createApp(db: AppDatabase, options: {pilot?:boolean} = {}): expr
     }
 
     const replyRows = db
-      .prepare(`SELECT DISTINCT quote_id, created_at FROM quote_events WHERE business_id = ? AND event_type = 'reply_received'`)
+      .prepare(`SELECT DISTINCT quote_id, created_at FROM quote_events WHERE business_id = ? AND event_type IN ('reply_received','customer_replied')`)
       .all(id) as Array<{ quote_id: number; created_at: string }>;
     const repliedQuoteIds = new Set<number>();
     for (const r of replyRows) {

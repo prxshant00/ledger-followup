@@ -79,11 +79,11 @@ export function OutboxView({ businessId, messages, suppressions, onRefresh, onNo
                       <span className="font-semibold">{m.quoteName ?? `Quote #${m.quoteId}`}</span>
                       <span className="text-xs text-[var(--muted)]">to {m.recipient}</span>
                       <span className="rounded-full bg-[var(--card)] px-2 py-0.5 text-xs text-[var(--muted)]">
-                        {m.stepNumber !== null ? `Step ${m.stepNumber}` : m.messageType.replace('_', ' ')}
+                        {m.stepNumber === null ? m.messageType.replace('_', ' ') : m.stepNumber < 0 ? 'Enquiry' : m.stepNumber >= 100 ? 'Reviewed draft' : `Step ${m.stepNumber}`}
                       </span>
                     </div>
                     <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${badge}`}>
-                      {m.status} ({m.attemptCount}/{m.maxAttempts})
+                      {m.status} · {m.deliveryMode}
                     </span>
                   </div>
                   {m.subject && <p className="mt-2 text-xs font-semibold">{m.subject}</p>}

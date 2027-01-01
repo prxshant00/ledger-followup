@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Bot,
   Building2,
@@ -24,6 +24,7 @@ import type {
 import { api } from './lib/api';
 import { APP_CONTENT, type NavTab } from './lib/content';
 import { formatMoney } from './lib/format';
+import { ClientAccessPanel } from './components/WorkspaceAccess';
 import { PilotPanel, PilotLogout } from './components/PilotAccess';
 import { WorkflowBuilderView } from './components/WorkflowBuilderView';
 import { ExternalConnectorsPanel } from './components/ExternalConnectorsPanel';
@@ -71,7 +72,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [quotesSubTab, setQuotesSubTab] = useState<'list' | 'inbox' | 'outbox'>('list');
   const [integrationsSubTab, setIntegrationsSubTab] = useState<'zapier' | 'builder' | 'api'>('zapier');
-  const [settingsSubTab, setSettingsSubTab] = useState<'report' | 'settings'>('report');
+  const [settingsSubTab, setSettingsSubTab] = useState<'report' | 'settings' | 'access'>('report');
   const [inboxQuoteId, setInboxQuoteId] = useState<number | null>(null);
 
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
@@ -105,8 +106,26 @@ export function App() {
     });
   }, []);
 
+  // Ignore late responses and close editors when switching between client businesses.
+  const currentBusiness = useRef<number|null>(null);
+  const requestNumber = useRef(0);
+  useLayoutEffect(() => {
+    currentBusiness.current = selectedBusinessId;
+    requestNumber.current++;
+    setMetrics(null);
+    setQuotes([]);
+    setOutbox([]);
+    setSuppressions([]);
+    setReport(null);
+    setApprovalCount(0);
+    setInboxQuoteId(null);
+    setLoadError('');
+  }, [selectedBusinessId]);
+
   const refreshBusinessData = useCallback(
     async (bizId: number, month?: string) => {
+      if (currentBusiness.current !== bizId) return;
+      const requestId = ++requestNumber.current;
       const m = month ?? selectedMonth;
       const [dash, qs, ob, supp, rep, ov] = await Promise.all([
         api.getDashboard(bizId),
@@ -116,6 +135,8 @@ export function App() {
         api.getReport(bizId, m),
         api.getOverview(),
       ]);
+      if (requestNumber.current !== requestId) return;
+      setLoadError('');
       setMetrics(dash);
       setQuotes(qs);
       setOutbox(ob);
@@ -124,8 +145,10 @@ export function App() {
       setOverview(ov);
       fetch(`/api/pilot/businesses/${bizId}/approvals`)
         .then((r) => (r.ok ? r.json() : []))
-        .then((list) => setApprovalCount(Array.isArray(list) ? list.length : 0))
-        .catch(() => setApprovalCount(0));
+        .then((list) => {
+          if (requestNumber.current === requestId) setApprovalCount(Array.isArray(list) ? list.length : 0);
+        })
+        .catch(() => {});
     },
     [selectedMonth]
   );
@@ -136,14 +159,9 @@ export function App() {
 
   useEffect(() => {
     if (selectedBusinessId) {
-      refreshBusinessData(selectedBusinessId).catch(() => {});
-    } else {
-      setMetrics(null);
-      setQuotes([]);
-      setOutbox([]);
-      setSuppressions([]);
-      setReport(null);
-      setApprovalCount(0);
+      refreshBusinessData(selectedBusinessId).catch(err => {
+        if (currentBusiness.current === selectedBusinessId) setLoadError(err instanceof Error ? err.message : 'Unable to load business.');
+      });
     }
   }, [selectedBusinessId, refreshBusinessData]);
 
@@ -433,7 +451,8 @@ export function App() {
                 </div>
               </div>
             ) : (
-              <>
+              <Fragment key={selectedBusiness.id}>
+                {activeTab === 'home' && !metrics && !loadError && <p role="status">Loading dashboard…</p>}
                 {activeTab === 'home' && metrics && (
                   <DashboardView
                     business={selectedBusiness}
@@ -460,7 +479,7 @@ export function App() {
                   />
                 )}
 
-                {activeTab === 'leads' && <LeadInboxView key={selectedBusiness.id} businessId={selectedBusiness.id} onRefresh={() => refreshBusinessData(selectedBusiness.id)} />}
+                {activeTab === 'leads' && <LeadInboxView timeZone={selectedBusiness.timeZone} key={selectedBusiness.id} businessId={selectedBusiness.id} onRefresh={() => refreshBusinessData(selectedBusiness.id)} />}
                 {activeTab === 'quotes' && (
                   <div className="space-y-5">
                     <div className="no-scrollbar flex w-fit max-w-full overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--card)] p-1 shadow-xs">
@@ -514,7 +533,7 @@ export function App() {
                   </div>
                 )}
 
-                {activeTab === 'autoreply' && <PilotPanel businessId={selectedBusiness.id} section="approvals" />}
+                {activeTab === 'autoreply' && <PilotPanel key={selectedBusiness.id} businessId={selectedBusiness.id} section="approvals" />}
                 {activeTab === 'integrations' && (
                   <div className="space-y-5">
                     <div className="no-scrollbar flex w-fit max-w-full overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--card)] p-1 shadow-xs">
@@ -546,7 +565,7 @@ export function App() {
                     {integrationsSubTab === 'builder' && (
                       <WorkflowBuilderView key={selectedBusiness.id} businessId={selectedBusiness.id} />
                     )}
-                    {integrationsSubTab === 'api' && <PilotPanel businessId={selectedBusiness.id} section="integrations" />}
+                    {integrationsSubTab === 'api' && <PilotPanel key={selectedBusiness.id} businessId={selectedBusiness.id} section="integrations" />}
                   </div>
                 )}
 
@@ -556,6 +575,7 @@ export function App() {
                       {[
                         { id: 'report', label: 'Monthly Report' },
                         { id: 'settings', label: 'Settings & Templates' },
+                        { id: 'access', label: 'Client access' },
                       ].map((sub) => (
                         <button
                           key={sub.id}
@@ -572,19 +592,16 @@ export function App() {
                       ))}
                     </div>
 
+                    {settingsSubTab === 'access' && <ClientAccessPanel key={selectedBusiness.id} businessId={selectedBusiness.id} name={selectedBusiness.name}/>}
                     {settingsSubTab === 'report' && report && (
                       <ReportView
                         business={selectedBusiness}
                         report={report}
                         selectedMonth={selectedMonth}
-                        onMonthChange={async (month) => {
-                          setSelectedMonth(month);
-                          const rep = await api.getReport(selectedBusiness.id, month);
-                          setReport(rep);
-                        }}
+                        onMonthChange={(month) => { if (month) setSelectedMonth(month); }}
                       />
                     )}
-                    {settingsSubTab === 'settings' && <PilotPanel businessId={selectedBusiness.id} section="settings" />}
+                    {settingsSubTab === 'settings' && <PilotPanel key={selectedBusiness.id} businessId={selectedBusiness.id} section="settings" />}
                     {settingsSubTab === 'settings' && (
                       <SettingsView
                         business={selectedBusiness}
@@ -601,7 +618,7 @@ export function App() {
                     )}
                   </div>
                 )}
-              </>
+              </Fragment>
             )}
           </main>
         </div>

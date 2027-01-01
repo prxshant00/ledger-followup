@@ -1,10 +1,10 @@
-# Ledger client pilot
+# Ledger · Managed business workspaces
 
 Ledger is a managed enquiry and quote follow-up workspace for UK trade businesses. Use **Enquiries** to capture missed calls, assign an owner, schedule a callback or reviewed email, record replies and convert an enquiry into a quote. The inbox includes activity history and rolling 7- and 30-day reporting with CSV export.
 
-The pilot uses one administrator account for all businesses. Business API keys are scoped to a single business. Client self-service accounts and distributed hosting are not implemented.
+One administrator manages all businesses. You can run Ledger entirely as an agency or invite individual clients into their own business. Each client login and each business API key has access to one business. There is no public registration or subscription billing.
 
-Ledger manages quote follow-ups for one managed client pilot. The existing React, Vite, Express and SQLite application remains in place. The app owns scheduling and Resend delivery. n8n and Zapier submit records or consume signed events through the API. They must not send customer follow-ups.
+Ledger uses React, Vite, Express and SQLite. The app owns scheduling and email delivery. n8n and Zapier submit records or consume signed events through the API. They must not send customer follow-ups.
 
 ## Current safeguards
 
@@ -15,7 +15,29 @@ Ledger manages quote follow-ups for one managed client pilot. The existing React
 - Mutating API calls require an idempotency key. Requests are rate limited to 120 per minute per key.
 - Provider sends use a stable Resend idempotency key. Ambiguous sends are not retried after 23 hours. Review failed deliveries before taking further action.
 - Outgoing event signatures use a per-business secret encrypted with the server master key. Delivery is retried with backoff and recorded in the event log.
-- One administrator account manages all businesses in this pilot. Client self-service accounts and a distributed database are outside this pilot.
+- Client access is optional. The server checks the session, business and permitted operation for every client workspace request. Account passwords use salted scrypt. Invitations and session tokens are stored as digests.
+- The application runs on one persistent host. Use Resend for automatic reply and bounce processing. An SMTP-only setup requires manual reply handling. Failed or interrupted SMTP sends need manual review to avoid a duplicate message.
+
+## Client access
+
+1. As the administrator, choose a business, then open **Reports & Settings → Client access**. Each email address can belong to one business. Multiple people can join one business.
+2. Enter the client’s email and select **Create invitation**. Share the private link directly with the intended person through a trusted channel. Ledger does not email it. A localhost link is for testing on the same machine. Create external invitations on the public HTTPS host.
+3. The client opens the link, enters the invited address and creates a password of 12–256 characters. The link is single-use and expires after 24 hours. If the page is refreshed during setup, reopen the original link. For later visits, select **Client** on the sign-in page.
+4. Sessions last eight hours. Clients can change passwords under **Account**. This signs out their other devices. **Reset access** immediately invalidates the old password, existing sessions and earlier setup links. **Remove** revokes access and leaves customer records in place.
+
+| Capability | Client | Administrator |
+| --- | --- | --- |
+| Capture and assign enquiries, schedule follow-ups, record replies, opt-outs and notes | Own business | All businesses |
+| Convert enquiries to quotes, review conversations and mark outcomes | Own business | All businesses |
+| View drafts and export enquiry and monthly reports | Own business | All businesses |
+| Approve emails, run the scheduler, change delivery or automation settings | No | Yes |
+| Manage client accounts, API keys, AI assistance, webhooks and businesses | No | Yes |
+
+All members of a business can read its customer and conversation history, including internal notes. Invite trusted staff only. Avoid putting private agency information in an enquiry note.
+
+### Existing installations
+
+Back up the database and preserve the master key before updating. Start with live sending off. The app adds the account and session tables, a delivery provider column and a trigger that blocks pending sends for closed quotes or withdrawn consent. Existing businesses require no new accounts. Test with a fictional customer and a separate browser profile for the client. Confirm that signing out, resetting access and removing the client work before enabling customer delivery. Restoring a backup restores the account state at the time of the snapshot. Review access, old invitations, active sessions and pending messages before reopening a restored workspace.
 
 ## Local setup
 
@@ -149,7 +171,7 @@ Keep the environment file, database and backups private. The database contains c
 
 Open Enquiries and select Add enquiry. Capture the source, service, contact details, location, priority and owner. Set a due time for a callback or a reviewed email. Email requires recorded permission and a valid address. A phone-only enquiry stays in the inbox for a manual callback. Mark it Quoted and enter the quote value to move it into the quote register. Record customer replies or opt-outs in the enquiry details. Replies stop pending follow-ups. Notes and stage changes appear in the activity timeline.
 
-The app checks due work every 30 seconds. Test mode creates previews only. Live customer emails require the global live switch, a live business, configured Resend credentials and individual approval. Sending respects business hours, daily caps, suppression and minimum gaps. Rejecting a draft prevents it from being recreated until the enquiry is rescheduled or edited. Review approvals under Approvals. The business owner can configure new-enquiry and due notifications under Reports & Settings → Settings & Templates. Owner emails require live mode and a configured owner email address. In-app alerts remain available in test mode.
+The app checks due work every 30 seconds. Test mode creates previews only. Live customer emails require the global live switch, a live business, a configured delivery provider and individual approval. Sending respects business hours, daily caps, suppression and minimum gaps. Rejecting a draft prevents it from being recreated until the enquiry is rescheduled or edited. Review approvals under Approvals. The administrator can configure new-enquiry and due notifications under Reports & Settings → Settings & Templates. Owner emails require live mode, a configured owner email address and Resend. In-app alerts remain available in test mode.
 
 ## Missed calls with n8n or Zapier
 

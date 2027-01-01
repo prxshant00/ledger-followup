@@ -3,7 +3,7 @@ import type { Business, MonthlyReport } from '../../shared/types';
 import { SpotlightCard } from './SpotlightCard';
 
 interface ReportViewProps {
-  business: Business;
+  business: Pick<Business, 'id'|'name'|'timeZone'>;
   report: MonthlyReport;
   selectedMonth: string;
   onMonthChange: (month: string) => void;

@@ -11,7 +11,7 @@ export function leadReport(db:AppDatabase,b:number,period:'week'|'month',now=new
     const s=sources[r.source] ||= {source:r.source,total:0,won:0,lost:0};
     s.total++;if(stage==='won')s.won++;if(stage==='lost')s.lost++;
   }
-  const sent=Number((db.prepare("SELECT COUNT(*) n FROM outbox_messages WHERE business_id=? AND status='sent' AND delivery_mode='resend' AND sent_at>=? AND sent_at<=?").get(b,start,end) as any).n);
+  const sent=Number((db.prepare("SELECT COUNT(*) n FROM outbox_messages WHERE business_id=? AND status='sent' AND delivery_mode IN ('resend','smtp') AND sent_at>=? AND sent_at<=?").get(b,start,end) as any).n);
   const due=Number((db.prepare("SELECT COUNT(*) n FROM pilot_leads WHERE business_id=? AND converted=0 AND due_at<=? AND stage NOT IN ('won','lost','quoted')").get(b,end) as any).n);
   return {period,start,end,total:rows.length,stages,sources:Object.values(sources).sort((a,b)=>b.total-a.total),followUpsSent:sent,dueNow:due,rows:rows.map(r=>({id:r.id,name:r.name,service:r.service,source:r.source,stage:['won','lost'].includes(r.status)?r.status:r.stage,createdAt:r.created_at}))};
 }

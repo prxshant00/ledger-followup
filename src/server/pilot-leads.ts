@@ -7,12 +7,16 @@ const stages = ['new','contacted','quoted','follow_up_required','won','lost'] as
 const openStates = "('queued','simulated','awaiting_approval','approved','retry')";
 type Result = {status:number;body:unknown};
 const bad = (error:string, status=400):Result => ({status,body:{error}});
-const find = (db:AppDatabase,b:number,id:number) => db.prepare(
-  'SELECT q.*,l.location,l.stage,l.owner,l.due_at,l.converted,l.hot,l.created_at AS lead_created_at,l.updated_at AS lead_updated_at FROM pilot_leads l JOIN quotes q ON q.id=l.quote_id AND q.business_id=l.business_id WHERE l.business_id=? AND l.quote_id=?'
-).get(b,id) as any;
-const present = (r:any) => ({id:r.id,name:r.name,email:r.email || '',phone:r.phone || '',service:r.service,source:r.source,details:r.notes,location:r.location,stage:r.status==='won'||r.status==='lost'?r.status:r.stage,owner:r.owner,dueAt:r.due_at,consent:!!r.consent,hot:!!r.hot,converted:!!r.converted,createdAt:r.lead_created_at,updatedAt:r.lead_updated_at});
+const leadQuery = `SELECT q.*,l.location,l.stage,l.owner,l.due_at,l.converted,l.hot,
+  l.created_at AS lead_created_at,l.updated_at AS lead_updated_at,
+  EXISTS(SELECT 1 FROM suppressions s WHERE s.business_id=q.business_id
+    AND s.contact_type='email' AND s.contact_value=lower(q.email)) AS suppressed
+  FROM pilot_leads l JOIN quotes q ON q.id=l.quote_id AND q.business_id=l.business_id WHERE l.business_id=?`;
+const find = (db:AppDatabase,b:number,id:number) =>
+  db.prepare(leadQuery+' AND l.quote_id=?').get(b,id) as any;
+const present = (r:any) => ({id:r.id,name:r.name,email:r.email || '',phone:r.phone || '',service:r.service,source:r.source,details:r.notes,location:r.location,stage:r.status==='won'||r.status==='lost'?r.status:r.stage,owner:r.owner,dueAt:r.due_at,consent:!!r.consent,hot:!!r.hot,converted:!!r.converted,suppressed:!!r.suppressed,quoteValue:r.value,createdAt:r.lead_created_at,updatedAt:r.lead_updated_at});
 export function getLeads(db:AppDatabase,b:number) {
-  return (db.prepare('SELECT q.*,l.location,l.stage,l.owner,l.due_at,l.converted,l.hot,l.created_at AS lead_created_at,l.updated_at AS lead_updated_at FROM pilot_leads l JOIN quotes q ON q.id=l.quote_id AND q.business_id=l.business_id WHERE l.business_id=? ORDER BY l.created_at DESC,l.quote_id DESC').all(b) as any[]).map(present);
+  return (db.prepare(leadQuery+' ORDER BY l.created_at DESC,l.quote_id DESC').all(b) as any[]).map(present);
 }
 export function getLead(db:AppDatabase,b:number,id:number):Result {
   const r=find(db,b,id); return r ? {status:200,body:present(r)} : bad('Enquiry not found.',404);
@@ -65,17 +69,19 @@ export function updateLead(db:AppDatabase,b:number,id:number,v:any):Result {
   if ('externalId' in v) return bad('External ID cannot be changed.');
   if ('quoteValue' in v && v.stage!=='quoted') return bad('Quote value requires the quoted stage.');
   if (v.stage==='quoted' && !r.converted && !('quoteValue' in v)) return bad('Quote value is required when converting an enquiry.');
+  if ('email' in v && normalizeEmail(v.email)!==r.email && !('consent' in v)) v={...v,consent:false};
   const at=iso();
   const fields:Record<string,string>={name:'name',email:'email',phone:'phone',service:'service',source:'source',details:'notes',consent:'consent'};
   for (const [key,col] of Object.entries(fields)) if(key in v) {
     const value=key==='consent'?Number(v[key]):key==='email'?(v[key].trim()?normalizeEmail(v[key]):null):v[key];
     db.prepare('UPDATE quotes SET '+col+'=?,updated_at=? WHERE business_id=? AND id=?').run(value,at,b,id);
   }
-  const stage=v.stage || r.stage;
+  const previousStage=['won','lost'].includes(r.status)?r.status:r.stage;
+  const stage=v.stage || previousStage;
   const converted=!!r.converted || stage==='quoted';
   const due='dueAt' in v ? (v.dueAt ? new Date(v.dueAt).toISOString() : null) : r.due_at;
   const terminal=['won','lost','quoted'].includes(stage);
-  if (terminal || 'dueAt' in v || 'email' in v || 'consent' in v || 'name' in v || 'service' in v) {
+  if (('stage' in v && terminal) || 'dueAt' in v || 'email' in v || 'consent' in v || 'name' in v || 'service' in v) {
     cancel(db,b,id,'Enquiry updated; review required');
     db.prepare('UPDATE pilot_leads SET revision=revision+1 WHERE business_id=? AND quote_id=?').run(b,id);
   }
@@ -83,7 +89,7 @@ export function updateLead(db:AppDatabase,b:number,id:number,v:any):Result {
     .run(v.location ?? r.location,stage,v.owner ?? r.owner,terminal?null:due,converted?1:0,'hot' in v?Number(v.hot):r.hot,at,b,id);
   if (stage==='quoted' && !r.converted) db.prepare("UPDATE quotes SET quote_date=?,value=?,status='open',last_sent_step=NULL,updated_at=? WHERE business_id=? AND id=?").run(at.slice(0,10),v.quoteValue,at,b,id);
   if ('dueAt' in v && due && !terminal && r.status==='replied') db.prepare("UPDATE quotes SET status='open',updated_at=? WHERE business_id=? AND id=?").run(at,b,id);
-  if (stage!==r.stage) {
+  if (stage!==previousStage) {
     const status=stage==='won'?'won':stage==='lost'?'lost':stage==='quoted'||['won','lost'].includes(r.status)?'open':r.status;
     db.prepare('UPDATE quotes SET status=?,updated_at=? WHERE business_id=? AND id=?').run(status,at,b,id);
     logQuoteEvent(db,b,id,'status_changed','Enquiry moved to '+stage.replaceAll('_',' '),at);
@@ -96,7 +102,7 @@ export function updateLead(db:AppDatabase,b:number,id:number,v:any):Result {
 }
 export function leadTimeline(db:AppDatabase,b:number,id:number):Result {
   if(!find(db,b,id)) return bad('Enquiry not found.',404);
-  return {status:200,body:db.prepare('SELECT id,event_type AS type,summary,created_at AS createdAt FROM quote_events WHERE business_id=? AND quote_id=? ORDER BY id DESC LIMIT 50').all(b,id)};
+  return {status:200,body:db.prepare('SELECT id,event_type AS type,summary,CASE WHEN event_type=\'customer_replied\' THEN details END AS reply,created_at AS createdAt FROM quote_events WHERE business_id=? AND quote_id=? ORDER BY id DESC LIMIT 50').all(b,id)};
 }
 export function leadAction(db:AppDatabase,b:number,id:number,action:'reply'|'opt-out'|'note',body:any):Result {
   const r=find(db,b,id); if(!r) return bad('Enquiry not found.',404);

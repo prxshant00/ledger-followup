@@ -1,8 +1,7 @@
 import type { Express, Request, Response, NextFunction } from 'express';
-import crypto from 'node:crypto';
+import { installSignIn, installWorkspaceAccess } from './pilot-access.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import net from 'node:net';
 import { getLeads, getLead, createLead, updateLead, leadAction, leadTimeline } from './pilot-leads.js';
 import { activeAiModel, aiConfigured, suggestEnquiry } from './pilot-ai.js';
 import {
@@ -42,28 +41,10 @@ import { digest, randomToken, iso, initPilot, limit, encryptSecret, liveReady, v
 import { isPersonSuppressed } from './scheduler.js';
 
 type RawRequest = Request & {rawBody?:string; businessId?:number};
-const same = (a:string,b:string) => crypto.timingSafeEqual(Buffer.from(digest(a)),Buffer.from(digest(b)));
 const validId = (v:unknown) => typeof v === 'string' && /^[1-9]\d*$/.test(v) && Number.isSafeInteger(Number(v));
 const businessExists = (db:AppDatabase,id:number) => Boolean(db.prepare('SELECT 1 FROM businesses WHERE id=?').get(id));
 const quoteFor = (db:AppDatabase,b:number,q:number) => db.prepare('SELECT * FROM pilot_visible_quotes WHERE business_id=? AND id=?').get(b,q) as any;
 const emailFrom = (value:unknown) => typeof value === 'string' ? (value.match(/<([^<>]+)>/)?.[1] || value).trim().toLowerCase() : '';
-function cookie(req:Request) {
-  return (req.headers.cookie || '').split(';').map(x=>x.trim()).find(x=>x.startsWith('ledger_session='))?.slice(15) || '';
-}
-function originAllowed(req:Request) {
-  const origin = req.get('origin');
-  if (!origin) return false;
-  try {
-    const u = new URL(origin);
-    const publicOrigin = process.env.LEDGER_PUBLIC_URL ? new URL(process.env.LEDGER_PUBLIC_URL).origin : '';
-    return origin === publicOrigin || (!publicOrigin && ['localhost','127.0.0.1'].includes(u.hostname) && ['http:','https:'].includes(u.protocol));
-  } catch { return false; }
-}
-function secureCookie() { return process.env.NODE_ENV === 'production' || process.env.LEDGER_PUBLIC_URL?.startsWith('https://'); }
-function signedIn(db:AppDatabase,req:Request) {
-  const token = cookie(req);
-  return Boolean(token && db.prepare('SELECT 1 FROM pilot_sessions WHERE hash=? AND expires>?').get(digest(token),Date.now()));
-}
 function fail(res:Response,status:number,error:string) { return res.status(status).json({error}); }
 function idempotent(db:AppDatabase,req:RawRequest,res:Response,operation:()=>{status:number;body:unknown}) {
   const key = req.get('Idempotency-Key') || '';
@@ -96,35 +77,12 @@ function validateQuote(body:any,partial:boolean):string | null {
   for (const k of ['consent','hot']) if (k in body && typeof body[k] !== 'boolean') return 'Invalid ' + k + '.';
   return null;
 }
-function clientIp(req:Request) {
-  const peer = req.socket?.remoteAddress || '';
-  const isLoopback = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
-  const cfIp = (req.get('cf-connecting-ip') || '').trim();
-  if (isLoopback && cfIp && net.isIP(cfIp)) return cfIp;
-  return req.ip || peer || 'unknown';
-}
 export function installPilot(app:Express,db:AppDatabase) {
   initPilot(db);
   initVisualWorkflows(db);
   initPilotAgent(db);
   initPilotZapier(db);
-  app.get('/api/pilot/session',(req,res)=>res.json({authenticated:signedIn(db,req),configured:Boolean(process.env.LEDGER_ADMIN_PASSWORD && process.env.LEDGER_ADMIN_PASSWORD.length>=12)}));
-  app.post('/api/pilot/login',(req,res)=>{
-    if (!originAllowed(req)) return fail(res,403,'Invalid origin.');
-    if (!limit(db,'login:' + clientIp(req),10,300)) return fail(res,429,'Too many attempts. Try again later.');
-    const password = process.env.LEDGER_ADMIN_PASSWORD || '';
-    if (password.length<12) return fail(res,503,'Administrator password is not configured.');
-    if (typeof req.body?.password !== 'string' || req.body.password.length>1024 || !same(req.body.password,password)) return fail(res,401,'Invalid password.');
-    const token = randomToken();
-    db.prepare('INSERT INTO pilot_sessions(hash,expires) VALUES (?,?)').run(digest(token),Date.now()+8*3600000);
-    res.cookie('ledger_session',token,{httpOnly:true,secure:!!secureCookie(),sameSite:'strict',maxAge:8*3600000,path:'/'});
-    return res.json({ok:true});
-  });
-  app.post('/api/pilot/logout',(req,res)=>{
-    if (!originAllowed(req)) return fail(res,403,'Invalid origin.');
-    db.prepare('DELETE FROM pilot_sessions WHERE hash=?').run(digest(cookie(req)));
-    res.clearCookie('ledger_session',{path:'/'}); return res.json({ok:true});
-  });
+  installSignIn(app,db);
   app.get('/api/health',(_req,res)=>res.json({ok:true}));
   app.get('/unsubscribe/:token',(req,res)=>{
     if (!/^[A-Za-z0-9_-]{43}$/.test(req.params.token)) return res.status(404).send('Link not found.');
@@ -281,9 +239,8 @@ export function installPilot(app:Express,db:AppDatabase) {
     if (!q?.email) return {status:404,body:{error:'Quote with email not found.'}};
     stopContact(db,b,q.email,'API opt-out'); return {status:200,body:{id}};
   }));
+  installWorkspaceAccess(app,db);
   app.use('/api',(req,res,next)=>{
-    if (!signedIn(db,req)) return fail(res,401,'Administrator login required.');
-    if (!['GET','HEAD','OPTIONS'].includes(req.method) && !originAllowed(req)) return fail(res,403,'Invalid origin.');
     const path = req.path;
     if (/^\/(webhooks|integrations|test-mode|n8n)(\/|$)/.test(path) ||
       (req.method!=='GET' && /\/(automation|workflows|auto-reply|simulate-reply|simulate-stop|send-reply|mock-fail-next)(\/|$)/.test(path)))
@@ -309,18 +266,18 @@ export function installPilot(app:Express,db:AppDatabase) {
     }
     return res.json(report);
   });
-  const adminLeadWrite=(res:Response,operation:()=>{status:number;body:unknown})=>{
+  const workspaceLeadWrite=(res:Response,operation:()=>{status:number;body:unknown})=>{
     db.exec('BEGIN IMMEDIATE');
     try { const r=operation(); db.exec(r.status>=400?'ROLLBACK':'COMMIT'); return res.status(r.status).json(r.body); }
     catch(e) { db.exec('ROLLBACK'); console.error('[lead workspace]',e instanceof Error?e.message:'write failed'); return fail(res,500,'Enquiry could not be saved.'); }
   };
   app.post('/api/pilot/businesses/:id/leads',(req,res)=>{
     const b=Number(req.params.id); if (!validId(req.params.id) || !businessExists(db,b)) return fail(res,404,'Business not found.');
-    return adminLeadWrite(res,()=>createLead(db,b,req.body));
+    return workspaceLeadWrite(res,()=>createLead(db,b,req.body));
   });
   app.patch('/api/pilot/businesses/:id/leads/:leadId',(req,res)=>{
     const b=Number(req.params.id); if (!validId(req.params.id) || !validId(req.params.leadId) || !businessExists(db,b)) return fail(res,404,'Enquiry not found.');
-    return adminLeadWrite(res,()=>updateLead(db,b,Number(req.params.leadId),req.body));
+    return workspaceLeadWrite(res,()=>updateLead(db,b,Number(req.params.leadId),req.body));
   });
   app.post('/api/pilot/businesses/:id/leads/:leadId/suggest',async (req,res)=>{
     const b=Number(req.params.id);
@@ -335,7 +292,7 @@ export function installPilot(app:Express,db:AppDatabase) {
     const subject=typeof req.body?.subject==='string'?req.body.subject.trim():'';
     const body=typeof req.body?.body==='string'?req.body.body.trim():'';
     if (!subject || subject.length>200 || !body || body.length>5000) return fail(res,400,'A draft subject (max 200 chars) and body (max 5,000 chars) are required.');
-    return adminLeadWrite(res,()=>{
+    return workspaceLeadWrite(res,()=>{
       const row=db.prepare('SELECT id,email,consent,status,service FROM quotes WHERE business_id=? AND id=?').get(b,leadId) as {id:number;email:string|null;consent:number;status:string;service:string}|undefined;
       if (!row) return {status:404,body:{error:'Enquiry not found.'}};
       if (row.status!=='open') return {status:400,body:{error:'Only open enquiries can queue a reply draft.'}};
@@ -359,7 +316,7 @@ export function installPilot(app:Express,db:AppDatabase) {
   });
   app.post('/api/pilot/businesses/:id/leads/:leadId/:action',(req,res)=>{
     const b=Number(req.params.id); if (!validId(req.params.id) || !validId(req.params.leadId) || !businessExists(db,b) || (typeof req.params.action!=='string' || !['reply','opt-out','note'].includes(req.params.action))) return fail(res,404,'Enquiry action not found.');
-    return adminLeadWrite(res,()=>leadAction(db,b,Number(req.params.leadId),req.params.action as 'reply'|'opt-out'|'note',req.body));
+    return workspaceLeadWrite(res,()=>leadAction(db,b,Number(req.params.leadId),req.params.action as 'reply'|'opt-out'|'note',req.body));
   });
   app.get('/api/pilot/businesses/:id',(req,res)=>{
     const id=Number(req.params.id); if (!validId(req.params.id) || !businessExists(db,id)) return fail(res,404,'Business not found.');
@@ -422,7 +379,7 @@ export function installPilot(app:Express,db:AppDatabase) {
     const b=Number(req.params.id), id=Number(req.params.quoteId), q=quoteFor(db,b,id);
     if (!q) return fail(res,404,'Quote not found.');
     if (req.params.action==='reply' && typeof req.body?.body==='string' && req.body.body.trim() && req.body.body.length<=10000) recordReply(db,b,id,req.body.body);
-    else if (req.params.action==='opt-out' && q.email) stopContact(db,b,q.email,'Administrator opt-out');
+    else if (req.params.action==='opt-out' && q.email) stopContact(db,b,q.email,res.locals.clientId?'Client opt-out':'Administrator opt-out');
     else return fail(res,400,'Invalid action or reply.');
     return res.json({ok:true});
   });
