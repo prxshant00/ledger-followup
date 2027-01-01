@@ -28,7 +28,7 @@ Tests use synthetic records, private temporary databases and simulated provider 
 - [x] Lint, unit/API/integration, production build and recovery smoke
 - [x] Authentication/business scope, duplicate submissions, consent, approved sends, retry, reply and unsubscribe tests in simulated delivery
 - [x] Current dependency audit
-- [ ] Run browser-rendered responsive and accessibility checks on desktop and mobile. Local Chromium executable is missing.
+- [ ] Run browser-rendered responsive and accessibility checks on desktop and mobile. A Playwright UI smoke test is now configured in CI; the local Chromium executable is missing and the browser download was blocked. Await the CI result.
 - [ ] Run Docker image build, Compose configuration, health/start/restart and backup container checks on a Docker-enabled host; Docker is unavailable in this environment. CI is configured to run these.
 - [ ] Configure the HTTPS domain, firewall, environment and monitor; verify with live test-only infrastructure.
 - [ ] Transfer encrypted archives to authorised off-host storage, configure its retention and validate a restore after host loss; keys must be separately protected.
